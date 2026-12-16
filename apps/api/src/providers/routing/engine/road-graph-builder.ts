@@ -78,7 +78,7 @@ interface RawSegment {
   isToll: boolean
   bicycleRestricted: boolean
   accessRestricted: boolean
-  splits: Array<{ t: number; lng: number; lat: number }>
+  splits: Array<{ t: number; lng: number; lat: number }> | null
 }
 
 export function haversineMeters(
@@ -149,7 +149,9 @@ export function selectCorridorTiles(
     zoom = 8
   }
 
-  const computeGridForZoom = (z: number): TileCoord[] => {
+  const computeGridForZoom = (
+    z: number,
+  ): { tiles: TileCoord[]; rawCount: number } => {
     const oTile = lngLatToTile(oLng, oLat, z)
     const dTile = lngLatToTile(dLng, dLat, z)
     const tileSpan = Math.hypot(dTile.x - oTile.x, dTile.y - oTile.y)
@@ -165,13 +167,9 @@ export function selectCorridorTiles(
     const dy = dTile.y - oTile.y
     const len2 = dx * dx + dy * dy
 
-    const selected: TileCoord[] = []
+    const selected: Array<{ tile: TileCoord; dist: number }> = []
     for (let x = minX; x <= maxX; x += 1) {
       for (let y = minY; y <= maxY; y += 1) {
-        if (boxCount <= 64) {
-          selected.push({ z, x, y })
-          continue
-        }
         const t =
           len2 === 0
             ? 0
@@ -180,21 +178,28 @@ export function selectCorridorTiles(
                 Math.min(1, ((x - oTile.x) * dx + (y - oTile.y) * dy) / len2),
               )
         const dist = Math.hypot(x - (oTile.x + t * dx), y - (oTile.y + t * dy))
-        if (dist <= radius) {
-          selected.push({ z, x, y })
+        if (boxCount <= 64 || dist <= radius) {
+          selected.push({ tile: { z, x, y }, dist })
         }
       }
     }
-    return selected.slice(0, 145)
+    const maxTiles = process.env.RENDER === 'true' ? 44 : 145
+    if (selected.length > maxTiles) {
+      selected.sort((a, b) => a.dist - b.dist)
+    }
+    return {
+      tiles: selected.slice(0, maxTiles).map((entry) => entry.tile),
+      rawCount: selected.length,
+    }
   }
 
-  let tiles = computeGridForZoom(zoom)
-  if (zoom === 9 && tiles.length > 140) {
+  let gridResult = computeGridForZoom(zoom)
+  if (zoom === 9 && gridResult.rawCount > 140) {
     zoom = 8
-    tiles = computeGridForZoom(8)
+    gridResult = computeGridForZoom(8)
   }
 
-  return { zoom, tiles }
+  return { zoom, tiles: gridResult.tiles }
 }
 
 const ARTERIAL_REFINEMENT_CLASSES = new Set([
@@ -300,31 +305,39 @@ export function collectRefinementTilesForRoutes(
  * Strips minor residential streets outside endpoint neighborhoods when refining long corridors
  * so highway curves resolve in sub-second time.
  */
+export function filterSingleRefinementTileToArterials(
+  tile: LoadedTransportTile,
+  endpointTileSet: Set<string>,
+  keepLocalStreets: boolean,
+): LoadedTransportTile {
+  if (keepLocalStreets || endpointTileSet.has(`${tile.x}:${tile.y}`)) {
+    return tile
+  }
+  return {
+    ...tile,
+    decoded: {
+      roadNames: tile.decoded.roadNames,
+      roads: tile.decoded.roads.filter((f) => {
+        const cls = String(f.properties.class || '')
+        if (ARTERIAL_REFINEMENT_CLASSES.has(cls)) return true
+        // Keep highway slip lanes, bridges & one-way parallel service roads beside flyovers
+        if (Number(f.properties.ramp ?? 0) === 1) return true
+        if (String(f.properties.brunnel ?? '') === 'bridge') return true
+        return cls === 'service' && Number(f.properties.oneway ?? 0) !== 0
+      }),
+    },
+  }
+}
+
 export function filterRefinementTilesToArterials(
   tiles: LoadedTransportTile[],
   endpointTileSet: Set<string>,
   keepLocalStreets: boolean,
 ): LoadedTransportTile[] {
   if (keepLocalStreets) return tiles
-  return tiles.map((tile) => {
-    if (endpointTileSet.has(`${tile.x}:${tile.y}`)) {
-      return tile
-    }
-    return {
-      ...tile,
-      decoded: {
-        roadNames: tile.decoded.roadNames,
-        roads: tile.decoded.roads.filter((f) => {
-          const cls = String(f.properties.class || '')
-          if (ARTERIAL_REFINEMENT_CLASSES.has(cls)) return true
-          // Keep highway slip lanes, bridges & one-way parallel service roads beside flyovers
-          if (Number(f.properties.ramp ?? 0) === 1) return true
-          if (String(f.properties.brunnel ?? '') === 'bridge') return true
-          return cls === 'service' && Number(f.properties.oneway ?? 0) !== 0
-        }),
-      },
-    }
-  })
+  return tiles.map((tile) =>
+    filterSingleRefinementTileToArterials(tile, endpointTileSet, false),
+  )
 }
 
 function segmentIntersection(
@@ -376,104 +389,106 @@ function formatRoadNameLabel(
   return nameRaw || refRaw || null
 }
 
-export function buildRoadGraphFromTiles(
-  zoom: number,
-  tiles: LoadedTransportTile[],
-): BuiltRoadGraph {
-  const rawSegs: RawSegment[] = []
-  const roadNameIndex = new Map<string, RoadNameAnchor[]>()
-  const nameCellDeg = 0.01
+function ingestTileIntoSegments(
+  tile: LoadedTransportTile,
+  nameCellDeg: number,
+  rawSegs: RawSegment[],
+  roadNameIndex: Map<string, RoadNameAnchor[]>,
+): void {
+  for (const f of tile.decoded.roadNames) {
+    const label = formatRoadNameLabel(f.properties)
+    if (!label) continue
+    for (const ring of f.lines) {
+      if (ring.length === 0) continue
+      const midPt = ring[Math.floor(ring.length / 2)]!
+      const [lng, lat] = tilePixelToLngLat(
+        midPt.x,
+        midPt.y,
+        tile.x,
+        tile.y,
+        tile.z,
+        f.extent,
+      )
+      const key = `${Math.floor(lng / nameCellDeg)}:${Math.floor(lat / nameCellDeg)}`
+      let list = roadNameIndex.get(key)
+      if (!list) {
+        list = []
+        roadNameIndex.set(key, list)
+      }
+      list.push({ lng, lat, label })
+    }
+  }
 
-  for (const tile of tiles) {
-    for (const f of tile.decoded.roadNames) {
-      const label = formatRoadNameLabel(f.properties)
-      if (!label) continue
-      for (const ring of f.lines) {
-        if (ring.length === 0) continue
-        const midPt = ring[Math.floor(ring.length / 2)]!
-        const [lng, lat] = tilePixelToLngLat(
-          midPt.x,
-          midPt.y,
+  for (const f of tile.decoded.roads) {
+    const roadClass = String(f.properties.class || '')
+    if (!BASE_DRIVABLE_CLASSES.has(roadClass)) continue
+
+    const layer = Number(f.properties.layer ?? 0)
+    const brunnel = String(f.properties.brunnel ?? '')
+    const isBridge = brunnel === 'bridge' || layer >= 1
+    const isTunnel = brunnel === 'tunnel' || layer <= -1
+    const isRamp = Number(f.properties.ramp ?? 0) === 1
+    const oneway = Number(f.properties.oneway ?? 0)
+    const isExpressway =
+      roadClass === 'motorway' ||
+      roadClass === 'motorway_link' ||
+      Number(f.properties.expressway ?? 0) === 1
+    const isToll = Number(f.properties.toll ?? 0) === 1
+    const bicycleRestricted = String(f.properties.bicycle || '') === 'no'
+    const accessProp = String(f.properties.access || '')
+    const accessRestricted =
+      accessProp === 'no' || accessProp === 'private'
+
+    for (const ring of f.lines) {
+      if (ring.length < 2) continue
+      let prev: [number, number] | null = null
+      for (const pt of ring) {
+        const cur = tilePixelToLngLat(
+          pt.x,
+          pt.y,
           tile.x,
           tile.y,
           tile.z,
           f.extent,
         )
-        const key = `${Math.floor(lng / nameCellDeg)}:${Math.floor(lat / nameCellDeg)}`
-        let list = roadNameIndex.get(key)
-        if (!list) {
-          list = []
-          roadNameIndex.set(key, list)
+        if (
+          prev &&
+          (Math.abs(prev[0] - cur[0]) > 1e-7 ||
+            Math.abs(prev[1] - cur[1]) > 1e-7)
+        ) {
+          rawSegs.push({
+            lng1: prev[0],
+            lat1: prev[1],
+            lng2: cur[0],
+            lat2: cur[1],
+            roadClass,
+            layer,
+            isBridge,
+            isTunnel,
+            isRamp,
+            oneway,
+            isExpressway,
+            isToll,
+            bicycleRestricted,
+            accessRestricted,
+            splits: null,
+          })
         }
-        list.push({ lng, lat, label })
-      }
-    }
-
-    for (const f of tile.decoded.roads) {
-      const roadClass = String(f.properties.class || '')
-      if (!BASE_DRIVABLE_CLASSES.has(roadClass)) continue
-
-      const layer = Number(f.properties.layer ?? 0)
-      const brunnel = String(f.properties.brunnel ?? '')
-      const isBridge = brunnel === 'bridge' || layer >= 1
-      const isTunnel = brunnel === 'tunnel' || layer <= -1
-      const isRamp = Number(f.properties.ramp ?? 0) === 1
-      const oneway = Number(f.properties.oneway ?? 0)
-      const isExpressway =
-        roadClass === 'motorway' ||
-        roadClass === 'motorway_link' ||
-        Number(f.properties.expressway ?? 0) === 1
-      const isToll = Number(f.properties.toll ?? 0) === 1
-      const bicycleRestricted = String(f.properties.bicycle || '') === 'no'
-      const accessProp = String(f.properties.access || '')
-      const accessRestricted =
-        accessProp === 'no' || accessProp === 'private'
-
-      for (const ring of f.lines) {
-        if (ring.length < 2) continue
-        let prev: [number, number] | null = null
-        for (const pt of ring) {
-          const cur = tilePixelToLngLat(
-            pt.x,
-            pt.y,
-            tile.x,
-            tile.y,
-            tile.z,
-            f.extent,
-          )
-          if (
-            prev &&
-            (Math.abs(prev[0] - cur[0]) > 1e-7 ||
-              Math.abs(prev[1] - cur[1]) > 1e-7)
-          ) {
-            rawSegs.push({
-              lng1: prev[0],
-              lat1: prev[1],
-              lng2: cur[0],
-              lat2: cur[1],
-              roadClass,
-              layer,
-              isBridge,
-              isTunnel,
-              isRamp,
-              oneway,
-              isExpressway,
-              isToll,
-              bicycleRestricted,
-              accessRestricted,
-              splits: [],
-            })
-          }
-          prev = cur
-        }
+        prev = cur
       }
     }
   }
+}
 
+function finalizeSegmentsToRoadGraph(
+  zoom: number,
+  rawSegs: RawSegment[],
+  roadNameIndex: Map<string, RoadNameAnchor[]>,
+): BuiltRoadGraph {
   // Planar intersection + T-junction splitting on matching ground layers (bridges overpasses stay isolated mid-span)
   if (zoom >= 11 && rawSegs.length > 0) {
     const cellDeg = zoom >= 14 ? 0.0015 : 0.004
-    const grid = new Map<string, number[]>()
+    const grid = new Map<number, number[]>()
 
     for (let idx = 0; idx < rawSegs.length; idx += 1) {
       const s = rawSegs[idx]!
@@ -483,7 +498,7 @@ export function buildRoadGraphFromTiles(
       const yMax = Math.floor(Math.max(s.lat1, s.lat2) / cellDeg)
       for (let cx = xMin; cx <= xMax; cx += 1) {
         for (let cy = yMin; cy <= yMax; cy += 1) {
-          const key = `${cx}:${cy}`
+          const key = (cx + 2_000_000) * 4_000_000 + (cy + 2_000_000)
           let bucket = grid.get(key)
           if (!bucket) {
             bucket = []
@@ -495,7 +510,8 @@ export function buildRoadGraphFromTiles(
     }
 
     const tJunctionTolM = zoom >= 14 ? 8 : 20
-    const seenPairs = new Set<string>()
+    const segStride = rawSegs.length
+    const seenPairs = new Set<number>()
     for (let i = 0; i < rawSegs.length; i += 1) {
       const a = rawSegs[i]!
       const xMin = Math.floor(Math.min(a.lng1, a.lng2) / cellDeg)
@@ -505,16 +521,14 @@ export function buildRoadGraphFromTiles(
 
       for (let cx = xMin; cx <= xMax; cx += 1) {
         for (let cy = yMin; cy <= yMax; cy += 1) {
-          const candidates = grid.get(`${cx}:${cy}`)
+          const candidates = grid.get(
+            (cx + 2_000_000) * 4_000_000 + (cy + 2_000_000),
+          )
           if (!candidates) continue
           for (const j of candidates) {
             if (j <= i) continue
             const b = rawSegs[j]!
             if (b.layer !== a.layer) continue
-
-            const pairKey = `${i}:${j}`
-            if (seenPairs.has(pairKey)) continue
-            seenPairs.add(pairKey)
 
             if (
               Math.max(a.lng1, a.lng2) + 0.00025 < Math.min(b.lng1, b.lng2) ||
@@ -525,10 +539,14 @@ export function buildRoadGraphFromTiles(
               continue
             }
 
+            const pairKey = i * segStride + j
+            if (seenPairs.has(pairKey)) continue
+            seenPairs.add(pairKey)
+
             const ix = segmentIntersection(a, b)
             if (ix) {
-              a.splits.push({ t: ix.t, lng: ix.lng, lat: ix.lat })
-              b.splits.push({ t: ix.u, lng: ix.lng, lat: ix.lat })
+              ;(a.splits ??= []).push({ t: ix.t, lng: ix.lng, lat: ix.lat })
+              ;(b.splits ??= []).push({ t: ix.u, lng: ix.lng, lat: ix.lat })
             } else {
               for (const [epLng, epLat] of [
                 [a.lng1, a.lat1],
@@ -543,7 +561,7 @@ export function buildRoadGraphFromTiles(
                   b.lat2,
                 )
                 if (pr.t > 0.02 && pr.t < 0.98 && pr.distanceMeters <= tJunctionTolM) {
-                  b.splits.push({ t: pr.t, lng: epLng, lat: epLat })
+                  ;(b.splits ??= []).push({ t: pr.t, lng: epLng, lat: epLat })
                 }
               }
               for (const [epLng, epLat] of [
@@ -559,7 +577,7 @@ export function buildRoadGraphFromTiles(
                   a.lat2,
                 )
                 if (pr.t > 0.02 && pr.t < 0.98 && pr.distanceMeters <= tJunctionTolM) {
-                  a.splits.push({ t: pr.t, lng: epLng, lat: epLat })
+                  ;(a.splits ??= []).push({ t: pr.t, lng: epLng, lat: epLat })
                 }
               }
             }
@@ -567,18 +585,20 @@ export function buildRoadGraphFromTiles(
         }
       }
     }
+    seenPairs.clear()
+    grid.clear()
   }
 
   // Unified coordinate quantization stitches bridge/tunnel transition vertices & tile borders cleanly
   const snapDeg =
     zoom >= 14 ? 0.000045 : zoom >= 12 ? 0.00018 : zoom >= 11 ? 0.00028 : 0.0012
-  const nodeMap = new Map<string, GraphNode>()
+  const nodeMap = new Map<number, GraphNode>()
   const nodes: GraphNode[] = []
 
   const getOrCreateNode = (lng: number, lat: number): GraphNode => {
     const qx = Math.round(lng / snapDeg)
     const qy = Math.round(lat / snapDeg)
-    const key = `${qx}:${qy}`
+    const key = (qx + 8_000_000) * 16_000_000 + (qy + 8_000_000)
     let node = nodeMap.get(key)
     if (!node) {
       node = { id: nodes.length, lng, lat, edges: [] }
@@ -590,7 +610,7 @@ export function buildRoadGraphFromTiles(
 
   for (const s of rawSegs) {
     const pts: Array<[number, number]> = [[s.lng1, s.lat1]]
-    if (s.splits.length > 0) {
+    if (s.splits && s.splits.length > 0) {
       s.splits.sort((u, v) => u.t - v.t)
       for (const sp of s.splits) {
         pts.push([sp.lng, sp.lat])
@@ -631,36 +651,60 @@ export function buildRoadGraphFromTiles(
   rawSegs.length = 0
   nodeMap.clear()
 
-  // Undirected BFS computes connected components so endpoint snapping avoids tiny courtyard islands
-  const undirected: number[][] = Array.from({ length: nodes.length }, () => [])
-  for (const u of nodes) {
-    for (const e of u.edges) {
-      undirected[u.id]!.push(e.to)
-      undirected[e.to]!.push(u.id)
+  // Flat Int32Array Union-Find computes connected components without allocating per-node adjacency arrays
+  const nodeCount = nodes.length
+  const parent = new Int32Array(nodeCount)
+  const ufSize = new Int32Array(nodeCount)
+  const hasEdge = new Uint8Array(nodeCount)
+  for (let i = 0; i < nodeCount; i += 1) {
+    parent[i] = i
+    ufSize[i] = 1
+  }
+
+  const findRoot = (x: number): number => {
+    let cur = x
+    while (parent[cur]! !== cur) {
+      const p = parent[cur]!
+      parent[cur] = parent[p]!
+      cur = p
+    }
+    return cur
+  }
+
+  for (let uId = 0; uId < nodeCount; uId += 1) {
+    const edges = nodes[uId]!.edges
+    for (let eIdx = 0; eIdx < edges.length; eIdx += 1) {
+      const vId = edges[eIdx]!.to
+      hasEdge[uId] = 1
+      hasEdge[vId] = 1
+      let ru = findRoot(uId)
+      let rv = findRoot(vId)
+      if (ru !== rv) {
+        if (ufSize[ru]! < ufSize[rv]!) {
+          const tmp = ru
+          ru = rv
+          rv = tmp
+        }
+        parent[rv] = ru
+        ufSize[ru] = ufSize[ru]! + ufSize[rv]!
+      }
     }
   }
 
-  const componentIds = new Int32Array(nodes.length).fill(-1)
+  const componentIds = new Int32Array(nodeCount).fill(-1)
+  const rootToCid = new Int32Array(nodeCount).fill(-1)
   const componentSizes: number[] = []
-  for (let i = 0; i < nodes.length; i += 1) {
-    if (componentIds[i] !== -1 || undirected[i]!.length === 0) continue
-    const cid = componentSizes.length
-    const stack = [i]
-    componentIds[i] = cid
-    let count = 0
-    while (stack.length > 0) {
-      const cur = stack.pop()!
-      count += 1
-      for (const nb of undirected[cur]!) {
-        if (componentIds[nb] === -1) {
-          componentIds[nb] = cid
-          stack.push(nb)
-        }
-      }
+  for (let i = 0; i < nodeCount; i += 1) {
+    if (hasEdge[i] === 0) continue
+    const root = findRoot(i)
+    let cid = rootToCid[root]!
+    if (cid === -1) {
+      cid = componentSizes.length
+      rootToCid[root] = cid
+      componentSizes.push(ufSize[root]!)
     }
-    componentSizes.push(count)
+    componentIds[i] = cid
   }
-  undirected.length = 0
 
   return {
     zoom,
@@ -669,6 +713,63 @@ export function buildRoadGraphFromTiles(
     componentSizes,
     roadNameIndex,
   }
+}
+
+export function buildRoadGraphFromTiles(
+  zoom: number,
+  tiles: LoadedTransportTile[],
+): BuiltRoadGraph {
+  const rawSegs: RawSegment[] = []
+  const roadNameIndex = new Map<string, RoadNameAnchor[]>()
+  const nameCellDeg = 0.01
+
+  for (let tIdx = 0; tIdx < tiles.length; tIdx += 1) {
+    const tile = tiles[tIdx]
+    if (!tile) continue
+    ingestTileIntoSegments(tile, nameCellDeg, rawSegs, roadNameIndex)
+    tiles[tIdx] = undefined as unknown as LoadedTransportTile
+  }
+  tiles.length = 0
+
+  return finalizeSegmentsToRoadGraph(zoom, rawSegs, roadNameIndex)
+}
+
+export async function buildRoadGraphStreaming(
+  zoom: number,
+  tileCoords: TileCoord[],
+  loadTileBatch: (coords: TileCoord[]) => Promise<LoadedTransportTile[]>,
+  options?: {
+    batchSize?: number
+    transformTile?: (tile: LoadedTransportTile) => LoadedTransportTile
+  },
+): Promise<BuiltRoadGraph | null> {
+  const rawSegs: RawSegment[] = []
+  const roadNameIndex = new Map<string, RoadNameAnchor[]>()
+  const nameCellDeg = 0.01
+  const batchSize = Math.max(1, options?.batchSize ?? 8)
+  let totalLoaded = 0
+
+  for (let start = 0; start < tileCoords.length; start += batchSize) {
+    const slice = tileCoords.slice(start, start + batchSize)
+    const batch = await loadTileBatch(slice)
+    totalLoaded += batch.length
+    for (let i = 0; i < batch.length; i += 1) {
+      let tile = batch[i]
+      if (!tile) continue
+      if (options?.transformTile) {
+        tile = options.transformTile(tile)
+      }
+      ingestTileIntoSegments(tile, nameCellDeg, rawSegs, roadNameIndex)
+      batch[i] = undefined as unknown as LoadedTransportTile
+    }
+    batch.length = 0
+  }
+
+  if (totalLoaded === 0) {
+    return null
+  }
+
+  return finalizeSegmentsToRoadGraph(zoom, rawSegs, roadNameIndex)
 }
 
 export function lookupClosestRoadName(

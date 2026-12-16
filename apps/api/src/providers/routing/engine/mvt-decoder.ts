@@ -290,15 +290,21 @@ function decodeFeature(
   const cls = properties.class
   if (
     typeof cls === 'string' &&
-    (cls === 'rail' ||
-      cls === 'ferry' ||
-      cls === 'transit' ||
-      cls === 'steps' ||
-      cls === 'bridleway' ||
-      cls === 'raceway' ||
-      cls === 'busway' ||
-      cls === 'corridor' ||
-      cls === 'via_ferrata')
+    cls !== 'motorway' &&
+    cls !== 'motorway_link' &&
+    cls !== 'trunk' &&
+    cls !== 'trunk_link' &&
+    cls !== 'primary' &&
+    cls !== 'primary_link' &&
+    cls !== 'secondary' &&
+    cls !== 'secondary_link' &&
+    cls !== 'tertiary' &&
+    cls !== 'tertiary_link' &&
+    cls !== 'minor' &&
+    cls !== 'unclassified' &&
+    cls !== 'service' &&
+    cls !== 'track' &&
+    cls !== 'path'
   ) {
     return null
   }

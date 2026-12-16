@@ -5,7 +5,7 @@ import type {
 } from '@raasta/shared-types'
 
 const LOCAL_DEFAULT_API_URL = 'http://localhost:4000/api/v1'
-const DEFAULT_REQUEST_TIMEOUT_MS = 45000
+const DEFAULT_REQUEST_TIMEOUT_MS = 65000
 
 export function isLocalDevelopmentHost(): boolean {
   if (typeof window === 'undefined') return true
@@ -69,8 +69,8 @@ export async function requestBackendApi<T>(
   const handleExternalAbort = () => controller.abort()
   options.signal?.addEventListener('abort', handleExternalAbort, { once: true })
 
-  try {
-    const response = await fetch(url, {
+  const executeFetch = () =>
+    fetch(url, {
       method: options.method ?? 'GET',
       headers: {
         Accept: 'application/json',
@@ -83,6 +83,28 @@ export async function requestBackendApi<T>(
         : {}),
       signal: controller.signal,
     })
+
+  try {
+    let response = await executeFetch()
+    if (
+      (response.status === 502 || response.status === 503) &&
+      !controller.signal.aborted
+    ) {
+      await new Promise<void>((resolve) => {
+        const retryTimer = window.setTimeout(resolve, 1800)
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            window.clearTimeout(retryTimer)
+            resolve()
+          },
+          { once: true },
+        )
+      })
+      if (!controller.signal.aborted) {
+        response = await executeFetch()
+      }
+    }
 
     let parsed: ApiResponse<T> | null = null
     try {

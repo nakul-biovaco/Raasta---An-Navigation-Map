@@ -10,6 +10,7 @@ import { useRouteCalculation } from './hooks/useRouteCalculation'
 import { useTripTimeline } from './hooks/useTripTimeline'
 import { useVehiclePlayback } from './hooks/useVehiclePlayback'
 import { voiceNavigationService } from './services/voiceNavigationService'
+import { fetchApiHealth } from './services/api/raastaApi'
 import {
   loadPersistedPlannerSession,
   savePersistedPlannerSession,
@@ -62,6 +63,13 @@ export function App() {
   const locationTracking = useLocationTracking(mapRef, routeCalc.activeRoute)
 
   const gpsPosition = locationTracking.locationState.position
+
+  // Silently wake cloud backend while user plans locations so route calculation feels instant
+  useEffect(() => {
+    void fetchApiHealth().catch(() => {
+      // Non-fatal: active route/traffic calls surface actionable server diagnostics if offline
+    })
+  }, [])
   const [isMobileSheetExpanded, setIsMobileSheetExpanded] = useState(true)
   const [focusedFlyoverId, setFocusedFlyoverId] = useState<string | null>(null)
 

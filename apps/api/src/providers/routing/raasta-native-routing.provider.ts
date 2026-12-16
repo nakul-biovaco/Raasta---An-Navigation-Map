@@ -20,9 +20,9 @@ import {
   OpenFreeMapTileStore,
 } from './engine/openfreemap-tiles'
 import {
-  buildRoadGraphFromTiles,
+  buildRoadGraphStreaming,
   collectRefinementTilesForRoutes,
-  filterRefinementTilesToArterials,
+  filterSingleRefinementTileToArterials,
   haversineMeters,
   selectCorridorTiles,
 } from './engine/road-graph-builder'
@@ -230,11 +230,17 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
       destCoord,
     )
 
+    const batchSize = process.env.RENDER === 'true' ? 6 : 10
     let solvedList: SolvedNativeRoute[]
     {
-      let loadedTiles
+      let graph
       try {
-        loadedTiles = await this.tileStore.loadTiles(tileCoords)
+        graph = await buildRoadGraphStreaming(
+          zoom,
+          tileCoords,
+          (batch) => this.tileStore.loadTiles(batch),
+          { batchSize },
+        )
       } catch (error) {
         throw new UpstreamRoutingException({
           code: 'ROUTING_PROVIDER_UNAVAILABLE',
@@ -247,15 +253,12 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
         })
       }
 
-      if (loadedTiles.length === 0) {
+      if (!graph) {
         throw new NoRouteFoundException(
           this.getProviderName(),
           'No mapped road network tiles exist near the selected locations.',
         )
       }
-
-      const graph = buildRoadGraphFromTiles(zoom, loadedTiles)
-      loadedTiles.length = 0
 
       solvedList = solveMultiRoutesOnGraph(
         graph,
@@ -280,8 +283,8 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
     }
 
     // Stage 2: Refine coarse corridors onto exact OpenFreeMap z14/z12 road geometry
-    // On low-RAM Render 512MB containers, skip redundant Stage 2 when zoom >= 12 already carries arterial geometry
-    const skipStage2ForMemory = process.env.RENDER === 'true' && zoom >= 12
+    // On low-RAM Render 512MB containers, skip secondary dense refinement graph to stay well under the cgroup memory limit
+    const skipStage2ForMemory = process.env.RENDER === 'true'
     if (zoom < 14 && !skipStage2ForMemory) {
       try {
         const straightMeters = haversineMeters(
@@ -305,19 +308,21 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
             targetZoom,
             maxRefineTiles,
           )
-        const rawRefineTiles = await this.tileStore.loadTiles(refineCoords)
-        if (rawRefineTiles.length > 0) {
-          const filteredRefineTiles = filterRefinementTilesToArterials(
-            rawRefineTiles,
-            endpointTileSet,
-            straightMeters <= 12_000,
-          )
-          rawRefineTiles.length = 0
-          const refinedGraph = buildRoadGraphFromTiles(
-            targetZoom,
-            filteredRefineTiles,
-          )
-          filteredRefineTiles.length = 0
+        const refinedGraph = await buildRoadGraphStreaming(
+          targetZoom,
+          refineCoords,
+          (batch) => this.tileStore.loadTiles(batch),
+          {
+            batchSize,
+            transformTile: (tile) =>
+              filterSingleRefinementTileToArterials(
+                tile,
+                endpointTileSet,
+                straightMeters <= 12_000,
+              ),
+          },
+        )
+        if (refinedGraph) {
           solvedList = refineRoutesOnHighResGraph(
             refinedGraph,
             solvedList,

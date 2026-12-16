@@ -143,6 +143,10 @@ export class OpenFreeMapTileStore {
   }
 
   private rememberInMemory(key: string, decoded: DecodedTransportTile): void {
+    // On 512MB Render containers, rely on disk .cache PBFs rather than pinning decoded JS objects in RAM
+    if (process.env.RENDER === 'true') {
+      return
+    }
     if (this.memoryCache.has(key)) {
       this.memoryCache.delete(key)
     } else if (this.memoryCache.size >= MEMORY_CACHE_LIMIT) {

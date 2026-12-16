@@ -11,7 +11,7 @@
     "build": "tsc -b && vite build",
     "build:api": "npm --prefix apps/api install --include=dev --no-audit --no-fund && npm --prefix apps/api run build",
     "build:fullstack": "npm install --include=dev --no-audit --no-fund && npm run build && npm run build:api",
-    "start": "node --max-old-space-size=384 apps/api/dist/apps/api/src/main.js",
+    "start": "node --max-old-space-size=256 apps/api/dist/apps/api/src/main.js",
     "lint": "oxlint",
     "preview": "vite preview"
   },

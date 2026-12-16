@@ -286,7 +286,7 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
           destCoord[1],
         )
         const targetZoom: 12 | 14 = straightMeters <= 95_000 ? 14 : 12
-        const maxRefineTiles = targetZoom === 14 ? 56 : 52
+        const maxRefineTiles = targetZoom === 14 ? 44 : 44
         const { tiles: refineCoords, endpointTileSet } =
           collectRefinementTilesForRoutes(
             solvedList.map((r) => r.coordinates),
@@ -300,7 +300,7 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
           const filteredRefineTiles = filterRefinementTilesToArterials(
             rawRefineTiles,
             endpointTileSet,
-            straightMeters <= 75_000,
+            straightMeters <= 12_000,
           )
           rawRefineTiles.length = 0
           const refinedGraph = buildRoadGraphFromTiles(

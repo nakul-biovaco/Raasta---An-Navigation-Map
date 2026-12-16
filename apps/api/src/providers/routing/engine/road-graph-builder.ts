@@ -628,6 +628,8 @@ export function buildRoadGraphFromTiles(
       }
     }
   }
+  rawSegs.length = 0
+  nodeMap.clear()
 
   // Undirected BFS computes connected components so endpoint snapping avoids tiny courtyard islands
   const undirected: number[][] = Array.from({ length: nodes.length }, () => [])
@@ -658,6 +660,7 @@ export function buildRoadGraphFromTiles(
     }
     componentSizes.push(count)
   }
+  undirected.length = 0
 
   return {
     zoom,

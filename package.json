@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:api": "npm --prefix apps/api ci --include=dev && npm --prefix apps/api run build",
-    "build:fullstack": "npm ci --include=dev && npm run build && npm run build:api",
+    "build:api": "npm --prefix apps/api install --include=dev --no-audit --no-fund && npm --prefix apps/api run build",
+    "build:fullstack": "npm install --include=dev --no-audit --no-fund && npm run build && npm run build:api",
     "start": "node apps/api/dist/apps/api/src/main.js",
     "lint": "oxlint",
     "preview": "vite preview"

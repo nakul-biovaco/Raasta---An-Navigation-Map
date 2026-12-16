@@ -13,13 +13,13 @@ ARG VITE_API_BASE_URL=
 ENV VITE_MAPTILER_API_KEY=${VITE_MAPTILER_API_KEY}
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
-RUN npm ci && npm run build
+RUN npm install --include=dev --no-audit --no-fund && npm run build
 
 WORKDIR /app/apps/api
 COPY apps/api/package.json apps/api/package-lock.json apps/api/nest-cli.json apps/api/tsconfig.json ./
 COPY apps/api/src ./src
 
-RUN npm ci && npm run build
+RUN npm install --include=dev --no-audit --no-fund && npm run build
 
 FROM node:22-alpine AS runner
 

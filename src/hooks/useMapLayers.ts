@@ -385,7 +385,7 @@ export function useMapLayers({
           111412.84 *
           Math.cos((center.lat * Math.PI) / 180)
         const distMoved = Math.hypot(dLng, dLat)
-        if (distMoved < 220 && Math.abs(zoom - prevProc.zoom) < 0.7) {
+        if (distMoved < 520 && Math.abs(zoom - prevProc.zoom) < 0.85) {
           return
         }
       }
@@ -449,12 +449,17 @@ export function useMapLayers({
       }
       timerId = window.setTimeout(() => {
         timerId = null
+        // Defer heavy synchronous queryRenderedFeatures work if animated camera is still mid-motion
+        if (map.isMoving()) {
+          scheduleRefresh()
+          return
+        }
         refreshProceduralBuildings()
-      }, 650)
+      }, 1100)
     }
 
     const handleVectorData = (event: MapSourceDataEvent) => {
-      if (event.sourceId === VECTOR_SOURCE_ID && event.isSourceLoaded) {
+      if (event.sourceId === VECTOR_SOURCE_ID && event.isSourceLoaded && !map.isMoving()) {
         scheduleRefresh()
       }
     }

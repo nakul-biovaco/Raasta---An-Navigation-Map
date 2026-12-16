@@ -16,6 +16,9 @@ import {
 } from '../utils/turnNavigation'
 import type { CorridorTrafficResponse } from '@raasta/shared-types'
 import {
+  extractElevatedFlyoverSpans,
+} from '../utils/flyover3DMesh'
+import {
   NpcTrafficSimulator,
   offsetLatLngByBearing,
   type TrafficQueueAnalysis,
@@ -276,6 +279,11 @@ export function useVehiclePlayback({
     if (!activeRoute) return []
     return buildRouteStepTargets(activeRoute)
   }, [activeRoute])
+
+  const elevatedSpans = useMemo(
+    () => extractElevatedFlyoverSpans(activeRoute),
+    [activeRoute],
+  )
 
   const [desiredNavMode, setDesiredNavMode] = useState<NavigationMode>('idle')
   const navigationMode: NavigationMode =
@@ -710,20 +718,8 @@ export function useVehiclePlayback({
       g.bearingDeg = nextBearing
       smoothBearingRef.current = nextBearing
 
-      poseRef.current = {
-        visible: true,
-        longitude: nextLng,
-        latitude: nextLat,
-        bearingDeg: nextBearing,
-        rollDeg: smoothRollRef.current,
-        pitchDeg: smoothPitchRef.current,
-        brakeIntensity: brakeGlowRef.current,
-        speedKmh: displayKmh,
-        sizeScale: sizeScaleRef.current,
-        vehicleType,
-        isMoving: displayKmh > 1.2 || stepDist > 0.04,
-      }
-
+      let heroElevM = 0
+      let heroSlopeDeg = 0
       if (track && navModeRef.current === 'live_nav') {
         const heroAlongM =
           gpsPosition.routeAlongMeters ??
@@ -732,6 +728,7 @@ export function useVehiclePlayback({
           routeKey: heroRouteKeyRef.current,
           track,
           traffic: trafficRef.current,
+          elevatedSpans,
           heroAlongM,
           heroSpeedKmh: displayKmh,
           heroSizeScale: sizeScaleRef.current,
@@ -744,9 +741,26 @@ export function useVehiclePlayback({
           outNpcPoses: npcBuf,
         })
         latestQueueAnalysisRef.current = npcRes.analysis
+        heroElevM = npcRes.heroElevationMeters
+        heroSlopeDeg = npcRes.heroSlopePitchDeg
       } else if (npcBuf.length > 0) {
         npcBuf.length = 0
         latestQueueAnalysisRef.current = null
+      }
+
+      poseRef.current = {
+        visible: true,
+        longitude: nextLng,
+        latitude: nextLat,
+        bearingDeg: nextBearing,
+        rollDeg: smoothRollRef.current,
+        pitchDeg: smoothPitchRef.current + heroSlopeDeg,
+        elevationMeters: heroElevM,
+        brakeIntensity: brakeGlowRef.current,
+        speedKmh: displayKmh,
+        sizeScale: sizeScaleRef.current,
+        vehicleType,
+        isMoving: displayKmh > 1.2 || stepDist > 0.04,
       }
 
       const map = mapRef.current
@@ -789,7 +803,7 @@ export function useVehiclePlayback({
         map.triggerRepaint()
       }
 
-      if (nowMs - lastHudSyncMs >= 100) {
+      if (nowMs - lastHudSyncMs >= 180) {
         lastHudSyncMs = nowMs
         const roundedKmh = Math.round(displayKmh)
         const roundedBearing = Math.round(nextBearing)
@@ -841,7 +855,7 @@ export function useVehiclePlayback({
       npcSim.reset()
       npcBuf.length = 0
     }
-  }, [gpsPosition, isGpsTracking, isLiveGpsMotion, isPlaying, mapRef, track, vehicleType])
+  }, [elevatedSpans, gpsPosition, isGpsTracking, isLiveGpsMotion, isPlaying, mapRef, track, vehicleType])
 
   // 2) Power-Paced Route Playback Loop + Heading-Up Camera + Speedometer Telemetry
   useEffect(() => {
@@ -873,13 +887,14 @@ export function useVehiclePlayback({
         routeKey: heroRouteKeyRef.current,
         track,
         traffic: trafficRef.current,
+        elevatedSpans,
         heroAlongM: curAlongM,
         heroSpeedKmh:
           lastPhysSpeedKmhRef.current > 0
             ? lastPhysSpeedKmhRef.current
             : displayBaseKmh,
         heroSizeScale: sizeScaleRef.current,
-        isMoving: true,
+        isMoving: lastPhysSpeedKmhRef.current > 1.5,
         isLiveNav: false,
         distanceToNextTurnM: turnDistRef.current.turnM ?? 9999,
         distanceToFlyoverSplitM: turnDistRef.current.flyoverM,
@@ -987,7 +1002,10 @@ export function useVehiclePlayback({
         latitude: heroLat,
         bearingDeg: smoothBearing,
         rollDeg: nextRatio >= 1 ? 0 : smoothRollRef.current,
-        pitchDeg: nextRatio >= 1 ? -0.4 : smoothPitchRef.current,
+        pitchDeg:
+          (nextRatio >= 1 ? -0.4 : smoothPitchRef.current) +
+          (nextRatio >= 1 ? 0 : npcRes.heroSlopePitchDeg),
+        elevationMeters: nextRatio >= 1 ? 0 : npcRes.heroElevationMeters,
         brakeIntensity: brakeGlowRef.current,
         speedKmh: simSpeedKmh,
         sizeScale: sizeScaleRef.current,
@@ -1041,7 +1059,7 @@ export function useVehiclePlayback({
         map.triggerRepaint()
       }
 
-      if (nowMs - lastHudSyncMs >= 85 || nextRatio >= 1) {
+      if (nowMs - lastHudSyncMs >= 180 || nextRatio >= 1) {
         lastHudSyncMs = nowMs
         const roundedBearing = Math.round(smoothBearing)
         setHudTelemetry((prev) => ({
@@ -1093,7 +1111,7 @@ export function useVehiclePlayback({
       heroLaneOffsetRef.current = 0
       queueThrottleRef.current = 1
     }
-  }, [isPlaying, mapRef, track, vehicleType])
+  }, [elevatedSpans, isPlaying, mapRef, track, vehicleType])
 
   const startLiveNavigation = useCallback(() => {
     if (!track) return

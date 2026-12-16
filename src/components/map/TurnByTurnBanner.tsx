@@ -277,17 +277,17 @@ export function TurnByTurnBanner({
           <div className="raasta-tbt-flyover-top">
             <span className="raasta-tbt-flyover-badge">
               {activeFlyover.event.action === 'keep_side_road'
-                ? `↙ SIDE ROAD · KEEP ${activeFlyover.event.recommendedSide.toUpperCase()}`
+                ? `Side Road · Keep ${activeFlyover.event.recommendedSide.toUpperCase()}`
                 : activeFlyover.event.action === 'keep_surface_road'
-                  ? `↗ SURFACE ROAD · KEEP ${activeFlyover.event.recommendedSide.toUpperCase()}`
+                  ? `Surface Lane · Keep ${activeFlyover.event.recommendedSide.toUpperCase()}`
                   : activeFlyover.event.action === 'take_underpass'
-                    ? `⬇ TAKE UNDERPASS · KEEP ${activeFlyover.event.recommendedSide.toUpperCase()}`
-                    : `⬆ TAKE FLYOVER · KEEP ${activeFlyover.event.recommendedSide.toUpperCase()}`}
+                    ? `Underpass · Keep ${activeFlyover.event.recommendedSide.toUpperCase()}`
+                    : `Take Flyover · Keep ${activeFlyover.event.recommendedSide.toUpperCase()}`}
             </span>
             <strong className="raasta-tbt-flyover-dist">
               {activeFlyover.distanceAheadMeters > 0
                 ? `${formatTurnDistance(activeFlyover.distanceAheadMeters)} ahead`
-                : 'At fork now'}
+                : 'Fork now'}
             </strong>
           </div>
 
@@ -297,17 +297,14 @@ export function TurnByTurnBanner({
 
           <div className="raasta-tbt-flyover-lanes">
             <div className="raasta-flyover-chip is-safe">
-              <strong>SAFE SIDE:</strong> {activeFlyover.event.safeSideDetail}
+              <strong>Safe</strong>{' '}
+              {activeFlyover.event.safeSideDetail.replace(/^Safe lane:\s*/i, '')}
             </div>
             <div className="raasta-flyover-chip is-harmful">
-              <strong>HARMFUL / AVOID:</strong>{' '}
-              {activeFlyover.event.harmfulSideWarning}
+              <strong>Avoid</strong>{' '}
+              {activeFlyover.event.harmfulSideWarning.replace(/^Harmful\s*\/\s*Avoid:\s*/i, '')}
             </div>
           </div>
-
-          <p className="raasta-tbt-flyover-poss">
-            {activeFlyover.event.possibilityNote}
-          </p>
         </div>
       )}
 

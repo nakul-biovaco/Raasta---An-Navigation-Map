@@ -75,7 +75,7 @@ const BUILDING_ROAD_CLASSES = new Set([
   'trunk',
 ])
 
-const MAX_PROCEDURAL_FEATURES = 880
+const MAX_PROCEDURAL_FEATURES = 440
 const GRID_CELL_DEG = 0.00028 // ~30m spatial hash grid for realistic urban plot density & road buffers
 
 function hashNumber(n: number): number {

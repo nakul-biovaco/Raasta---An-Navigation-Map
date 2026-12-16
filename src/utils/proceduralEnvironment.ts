@@ -88,7 +88,7 @@ export interface EnvironmentInputs {
   ) => GeoJSON.Polygon
 }
 
-const MAX_ENV_FEATURES = 950
+const MAX_ENV_FEATURES = 480
 
 function createOctagonCanopyPolygon(
   centerLng: number,
@@ -278,51 +278,8 @@ export function generateProceduralEnvironmentFromInputs(
     }
   }
 
-  // 3. Real 3D Bridge Parapets & Support Piers along mapped bridges (road centerline kept 100% clear)
-  if (input.zoom >= 12.5) {
-    const bridgeSegs = input.roadSegments.filter((s) => s.isBridge)
-    for (let i = 0; i < bridgeSegs.length && features.length < MAX_ENV_FEATURES - 120; i++) {
-      const seg = bridgeSegs[i]
-      const midLng = (seg.x1 + seg.x2) * 0.5
-      const midLat = (seg.y1 + seg.y2) * 0.5
-      if (!input.pointInBBox(midLng, midLat, input.sampleBBox)) continue
-
-      const cosLat = Math.max(0.25, Math.cos((midLat * Math.PI) / 180))
-      const dxM = (seg.x2 - seg.x1) * cosLat * 111320
-      const dyM = (seg.y2 - seg.y1) * 110540
-      const lenM = Math.hypot(dxM, dyM)
-      if (lenM < 12) continue
-
-      const angle = Math.atan2(dyM, dxM)
-      const nx = -dyM / lenM
-      const ny = dxM / lenM
-      const parapetOffsetM = seg.cls === 'rail' ? 4.8 : 7.5
-
-      for (const side of [-parapetOffsetM, parapetOffsetM]) {
-        if (features.length >= MAX_ENV_FEATURES - 80) break
-        const wLng = midLng + input.metersToDegLng(nx * side, midLat)
-        const wLat = midLat + input.metersToDegLat(ny * side)
-        features.push({
-          type: 'Feature',
-          geometry: input.createRotatedRectPolygon(
-            wLng,
-            wLat,
-            Math.min(lenM, 95),
-            0.9,
-            angle,
-          ),
-          properties: { min_height: 1.8, height: 3.4, kind: 'bridge_parapet' },
-        })
-        features.push({
-          type: 'Feature',
-          geometry: input.createRotatedRectPolygon(wLng, wLat, 1.8, 1.8, angle),
-          properties: { min_height: 0, height: 1.9, kind: 'bridge_pier' },
-        })
-      }
-    }
-  }
-
   // 4. Realistic 3D Trees (trunk + octagonal foliage canopy) inside Parks, Forests & wide avenues
+  // (Flyovers & bridge decks render via true depth-buffered 3D WebGL geometry rather than chunky blocks.)
   const treeBudget = MAX_ENV_FEATURES - 60
   const treeCells = new Set<string>()
 

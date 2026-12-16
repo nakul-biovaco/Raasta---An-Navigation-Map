@@ -228,12 +228,14 @@ export function useMapLibreMap(): UseMapLibreMapResult {
       }
 
       let lastSyncTimeMs = 0
-      const syncViewState = (forceImmediate = false) => {
+      const syncViewState = (forceImmediate = false, isAutoCamera = false) => {
         if (isDisposed || !mapInstance) {
           return
         }
         const nowMs = performance.now()
-        if (!forceImmediate && nowMs - lastSyncTimeMs < 95) {
+        // Programmatic animated follow camera moves throttle React viewState updates to ~2.4Hz to eliminate UI lag
+        const minGapMs = isAutoCamera ? 420 : 120
+        if (!forceImmediate && nowMs - lastSyncTimeMs < minGapMs) {
           return
         }
         if (rafId !== null) {
@@ -248,8 +250,17 @@ export function useMapLibreMap(): UseMapLibreMapResult {
         })
       }
 
-      const handleContinuousMove = () => syncViewState(false)
-      const handleMoveEnd = () => syncViewState(true)
+      const handleContinuousMove = (event: unknown) =>
+        syncViewState(
+          false,
+          Boolean(
+            typeof event === 'object' &&
+              event !== null &&
+              'raastaCamera' in event &&
+              (event as { raastaCamera?: boolean }).raastaCamera,
+          ),
+        )
+      const handleMoveEnd = () => syncViewState(true, false)
 
       const handleStyleLoad = () => {
         if (isDisposed || !mapInstance) {

@@ -3341,15 +3341,19 @@
 }
 
 .raasta-playback-btn {
-  border: 1px solid #d5e3dc;
-  background: #f6faf8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
   color: #142a24;
   font-size: 11.5px;
   font-weight: 600;
-  padding: 4px 9px;
+  padding: 5px 10px;
   border-radius: 8px;
   cursor: pointer;
-  transition: all 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .raasta-playback-btn:hover {
@@ -3483,18 +3487,18 @@
 
 .raasta-speedometer-hud {
   position: absolute;
-  top: 68px;
+  top: 70px;
   right: 16px;
   left: auto;
   bottom: auto;
   z-index: 23;
-  width: 264px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 15px;
-  box-shadow: 0 10px 28px -6px rgba(15, 23, 42, 0.16);
+  width: 256px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.18);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -4347,10 +4351,11 @@
     border-radius: 14px;
   }
 
-  /* Prevent Map Legend from peeking awkwardly behind mobile bottom driving HUDs */
+  /* Prevent Map Legend & redundant top toolbar from peeking behind mobile driving HUDs */
   .raasta-map-stage.has-speedo-dock .raasta-map-legend,
   .raasta-map-stage.has-playback-dock .raasta-map-legend,
-  .raasta-map-stage.is-live-nav .raasta-map-legend {
+  .raasta-map-stage.is-live-nav .raasta-map-legend,
+  .raasta-map-stage.has-tbt-banner .raasta-map-toolbar {
     display: none;
   }
 
@@ -5472,19 +5477,22 @@
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   padding: 9px 11px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(14px);
-  border: 1.5px solid #38bdf8;
-  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.28);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-left: 3.5px solid #0284c7;
+  box-shadow: 0 10px 26px -8px rgba(15, 23, 42, 0.22);
   color: #142a24;
 }
 
 .raasta-tbt-flyover-card.is-critical_split {
-  border-color: #f59e0b;
-  background: linear-gradient(180deg, rgba(255, 251, 235, 0.98) 0%, rgba(255, 255, 255, 0.98) 100%);
+  border-color: rgba(15, 23, 42, 0.12);
+  border-left: 3.5px solid #d97706;
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .raasta-tbt-flyover-top {
@@ -5497,30 +5505,30 @@
 .raasta-tbt-flyover-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 6px;
   font-size: 10.5px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.02em;
-  background: #e0f2fe;
+  background: rgba(2, 132, 199, 0.1);
   color: #0369a1;
 }
 
 .raasta-tbt-flyover-card.is-critical_split .raasta-tbt-flyover-badge {
-  background: #fef3c7;
-  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+  color: #92400e;
 }
 
 .raasta-tbt-flyover-dist {
-  font-size: 11.5px;
-  font-weight: 800;
-  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
   font-variant-numeric: tabular-nums;
 }
 
 .raasta-tbt-flyover-title {
-  font-size: 12.5px;
-  font-weight: 800;
+  font-size: 12px;
+  font-weight: 700;
   color: #142a24;
   line-height: 1.25;
 }
@@ -5535,19 +5543,19 @@
   font-size: 10.5px;
   line-height: 1.3;
   padding: 4px 7px;
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .raasta-flyover-chip.is-safe {
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
-  color: #065f46;
+  background: #f0fdf4;
+  border: 1px solid rgba(22, 163, 74, 0.22);
+  color: #14532d;
 }
 
 .raasta-flyover-chip.is-harmful {
   background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  border: 1px solid rgba(220, 38, 38, 0.2);
+  color: #7f1d1d;
 }
 
 .raasta-tbt-flyover-poss {

@@ -7,7 +7,11 @@ import type { TrafficQueueAnalysis } from '../../utils/npcTrafficEngine'
 import type { VehicleSizePreset } from '../../hooks/useVehiclePlayback'
 import type { GpsSnapSource } from '../../types/location'
 import { formatRemainingDuration } from '../../utils/turnNavigation'
-import { CenterTargetIcon } from '../Icons'
+import {
+  CenterTargetIcon,
+  FuelPumpIcon,
+  HospitalCrossIcon,
+} from '../Icons'
 import { RealisticSpeedGauge } from './RealisticSpeedGauge'
 
 interface LiveNavDockProps {
@@ -128,7 +132,8 @@ export function LiveNavDock({
               onClick={() => onFindPoi('fuel')}
               title="Find nearest Petrol Pump ahead on route"
             >
-              ⛽ Fuel
+              <FuelPumpIcon className="raasta-icon-xs" />
+              <span>Fuel</span>
             </button>
             <button
               type="button"
@@ -138,7 +143,8 @@ export function LiveNavDock({
               onClick={() => onFindPoi('hospital')}
               title="Find nearest Hospital ahead"
             >
-              + Hosp
+              <HospitalCrossIcon className="raasta-icon-xs" />
+              <span>Hosp</span>
             </button>
           </>
         )}

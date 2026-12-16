@@ -151,6 +151,12 @@ export interface TrafficSegmentTelemetry {
   currentSpeedKmh: number
   delaySeconds: number
   roadLabel?: string
+  roadClass?: string
+  laneCount?: number
+  isDivided?: boolean
+  isBridge?: boolean
+  junctionCount?: number
+  isRealTimeCrowdCalibrated?: boolean
 }
 
 export interface CorridorTrafficRequestPayload {

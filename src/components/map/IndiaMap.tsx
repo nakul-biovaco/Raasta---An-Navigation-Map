@@ -9,7 +9,13 @@ import type { UseLocationTrackingResult } from '../../hooks/useLocationTracking'
 import type { MapCameraActions, MapStatus } from '../../hooks/useMapLibreMap'
 import type { MapStyleId, MapViewState } from '../../types/map'
 import type { SelectedLocation } from '../../types/place'
-import { AlertIcon, CloseIcon, RouteNavIcon } from '../Icons'
+import {
+  AlertIcon,
+  CloseIcon,
+  FuelPumpIcon,
+  HospitalCrossIcon,
+  RouteNavIcon,
+} from '../Icons'
 import { AccuracyCircle } from '../location/AccuracyCircle'
 import { LocationMarker } from '../location/LocationMarker'
 import { LocationStatus } from '../location/LocationStatus'
@@ -419,6 +425,7 @@ export function IndiaMap({
         styleRevision={styleRevision}
         poseRef={playback.poseRef}
         npcPosesRef={playback.npcPosesRef}
+        activeRoute={activeRoute}
       />
 
       {!isNavigatingLive &&
@@ -440,12 +447,12 @@ export function IndiaMap({
               <header className="raasta-fi-head">
                 <span className="raasta-fi-badge">
                   {ev.action === 'keep_side_road'
-                    ? `↙ SIDE ROAD · KEEP ${ev.recommendedSide.toUpperCase()}`
+                    ? `Side Road · Keep ${ev.recommendedSide.toUpperCase()}`
                     : ev.action === 'keep_surface_road'
-                      ? `↗ SURFACE ROAD · KEEP ${ev.recommendedSide.toUpperCase()}`
+                      ? `Surface Lane · Keep ${ev.recommendedSide.toUpperCase()}`
                       : ev.action === 'take_underpass'
-                        ? `⬇ UNDERPASS · KEEP ${ev.recommendedSide.toUpperCase()}`
-                        : `⬆ FLYOVER · KEEP ${ev.recommendedSide.toUpperCase()}`}
+                        ? `Underpass · Keep ${ev.recommendedSide.toUpperCase()}`
+                        : `Flyover · Keep ${ev.recommendedSide.toUpperCase()}`}
                 </span>
                 <button
                   type="button"
@@ -457,11 +464,13 @@ export function IndiaMap({
                 </button>
               </header>
               <strong>{ev.headline}</strong>
-              <p className="raasta-fi-safe">SAFE SIDE: {ev.safeSideDetail}</p>
-              <p className="raasta-fi-avoid">
-                HARMFUL / AVOID: {ev.harmfulSideWarning}
+              <p className="raasta-fi-safe">
+                <strong>Safe:</strong> {ev.safeSideDetail.replace(/^Safe lane:\s*/i, '')}
               </p>
-              <p className="raasta-fi-poss">{ev.possibilityNote}</p>
+              <p className="raasta-fi-avoid">
+                <strong>Avoid:</strong>{' '}
+                {ev.harmfulSideWarning.replace(/^Harmful\s*\/\s*Avoid:\s*/i, '')}
+              </p>
             </section>
           )
         })()}
@@ -485,7 +494,8 @@ export function IndiaMap({
               }
             }}
           >
-            ⛽ Petrol
+            <FuelPumpIcon className="raasta-icon-xs" />
+            <span>Petrol</span>
           </button>
 
           <button
@@ -501,7 +511,8 @@ export function IndiaMap({
               }
             }}
           >
-            + Hospital
+            <HospitalCrossIcon className="raasta-icon-xs" />
+            <span>Hospital</span>
           </button>
         </div>
       )}

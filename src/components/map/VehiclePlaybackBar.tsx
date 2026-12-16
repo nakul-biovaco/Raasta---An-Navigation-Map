@@ -4,7 +4,12 @@ import type {
   PlaybackSpeedMultiplier,
   VehicleSizePreset,
 } from '../../hooks/useVehiclePlayback'
-import { CloseIcon, RotateLeftIcon } from '../Icons'
+import {
+  CloseIcon,
+  FuelPumpIcon,
+  HospitalCrossIcon,
+  RotateLeftIcon,
+} from '../Icons'
 
 interface VehiclePlaybackBarProps {
   vehicleType: SupportedRouteVehicle
@@ -159,7 +164,8 @@ export function VehiclePlaybackBar({
                 onClick={() => onFindPoi('fuel')}
                 title="Find nearby Petrol Pumps along this road"
               >
-                ⛽ Fuel
+                <FuelPumpIcon className="raasta-icon-xs" />
+                <span>Fuel</span>
               </button>
               <button
                 type="button"
@@ -167,7 +173,8 @@ export function VehiclePlaybackBar({
                 onClick={() => onFindPoi('hospital')}
                 title="Find nearby Hospitals along this road"
               >
-                + Hosp
+                <HospitalCrossIcon className="raasta-icon-xs" />
+                <span>Hospital</span>
               </button>
             </>
           )}

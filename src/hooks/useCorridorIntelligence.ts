@@ -140,7 +140,7 @@ export function useCorridorIntelligence({
     [navigationMode],
   )
 
-  // Initial traffic assessment when route resolves + low-frequency 25s updates ONLY while actively moving
+  // Initial traffic assessment when route resolves + real-time 18s location-coupled updates while moving
   useEffect(() => {
     if (!activeRoute) {
       trafficAbortRef.current?.abort()
@@ -158,13 +158,39 @@ export function useCorridorIntelligence({
 
     const intervalId = window.setInterval(() => {
       void loadTraffic(activeRoute, vehicleType)
-    }, 25000)
+    }, 18000)
 
     return () => {
       window.clearTimeout(initTimer)
       window.clearInterval(intervalId)
     }
   }, [activeRoute, loadTraffic, navigationMode, vehicleType])
+
+  // Real-time location threshold trigger: recalibrate backend traffic as rider covers >= 650m sectors
+  const lastProbeSectorRef = useRef<{ routeId: string; sector: number }>({
+    routeId: '',
+    sector: -1,
+  })
+  useEffect(() => {
+    if (!activeRoute || navigationMode === 'idle') {
+      return
+    }
+    const alongM =
+      navigationMode === 'preview'
+        ? progressRatio * activeRoute.distanceMeters
+        : liveTelemetryRef.current.alongM
+    const sector = Math.floor(alongM / 650)
+    if (
+      lastProbeSectorRef.current.routeId === activeRoute.routeId &&
+      lastProbeSectorRef.current.sector === sector
+    ) {
+      return
+    }
+    lastProbeSectorRef.current = { routeId: activeRoute.routeId, sector }
+    if (sector > 0) {
+      void loadTraffic(activeRoute, vehicleType)
+    }
+  }, [activeRoute, loadTraffic, navigationMode, progressRatio, vehicleType])
 
   const searchRoadsidePois = useCallback(
     async (category: RoadsidePoiCategory) => {

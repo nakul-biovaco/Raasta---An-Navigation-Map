@@ -236,21 +236,25 @@ export function RouteSummaryCard({
                       <div className="raasta-rf-head">
                         <span className="raasta-rf-pill">
                           {ev.action === 'keep_side_road'
-                            ? `↙ Keep ${ev.recommendedSide.toUpperCase()} Side`
+                            ? `Keep ${ev.recommendedSide.toUpperCase()} Side`
                             : ev.action === 'keep_surface_road'
-                              ? `↗ Keep ${ev.recommendedSide.toUpperCase()} Surface`
+                              ? `Keep ${ev.recommendedSide.toUpperCase()} Surface`
                               : ev.action === 'take_underpass'
-                                ? `⬇ Take ${ev.recommendedSide.toUpperCase()} Underpass`
-                                : `⬆ Take ${ev.recommendedSide.toUpperCase()} Flyover`}
+                                ? `Take ${ev.recommendedSide.toUpperCase()} Underpass`
+                                : `Take ${ev.recommendedSide.toUpperCase()} Flyover`}
                         </span>
                         <span className="raasta-rf-km">
                           @ {(ev.entryDistanceMeters / 1000).toFixed(1)} km
                         </span>
                       </div>
                       <strong className="raasta-rf-title">{ev.headline}</strong>
-                      <div className="raasta-rf-safe">Safe: {ev.safeSideDetail}</div>
+                      <div className="raasta-rf-safe">
+                        <strong>Safe:</strong>{' '}
+                        {ev.safeSideDetail.replace(/^Safe lane:\s*/i, '')}
+                      </div>
                       <div className="raasta-rf-avoid">
-                        Avoid: {ev.harmfulSideWarning}
+                        <strong>Avoid:</strong>{' '}
+                        {ev.harmfulSideWarning.replace(/^Harmful\s*\/\s*Avoid:\s*/i, '')}
                       </div>
                     </button>
                   </li>

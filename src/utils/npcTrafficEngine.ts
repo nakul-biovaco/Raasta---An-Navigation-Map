@@ -5,6 +5,10 @@ import type {
 } from '@raasta/shared-types'
 import type { VehiclePose } from '../components/map/Vehicle3DLayer'
 import type { SupportedRouteVehicle } from '../hooks/useRouteCalculation'
+import {
+  sampleRouteFlyoverElevation,
+  type ElevatedSpanInterval,
+} from './flyover3DMesh'
 
 export interface TrafficTrack {
   coords: LngLatCoordinate[]
@@ -49,25 +53,45 @@ export interface NpcStepResult {
   heroLaneOffsetM: number
   heroTargetSpeedCapKmh: number | null
   heroForceBrake: boolean
+  heroElevationMeters: number
+  heroSlopePitchDeg: number
   analysis: TrafficQueueAnalysis
 }
 
-const NPC_LIVERIES: Array<{
+const HIGHWAY_LIVERIES: Array<{
   type: SupportedRouteVehicle
   tint: [number, number, number]
   cruise: number
   label: string
 }> = [
-  { type: 'car', tint: [0.84, 0.87, 0.9, 0.99].slice(0, 3) as [number, number, number], cruise: 56, label: 'Silver Sedan' },
-  { type: 'truck', tint: [0.85, 0.45, 0.12], cruise: 36, label: 'Cargo Truck' },
-  { type: 'motorcycle', tint: [0.82, 0.16, 0.18], cruise: 62, label: 'Sport Bike' },
-  { type: 'car', tint: [0.14, 0.34, 0.62], cruise: 64, label: 'Blue Hatchback' },
-  { type: 'car', tint: [0.92, 0.72, 0.16], cruise: 50, label: 'City Cab' },
-  { type: 'motorcycle', tint: [0.22, 0.25, 0.3], cruise: 48, label: 'Commuter Bike' },
-  { type: 'truck', tint: [0.16, 0.42, 0.56], cruise: 34, label: 'Logistics Truck' },
-  { type: 'car', tint: [0.95, 0.96, 0.96], cruise: 68, label: 'White SUV' },
-  { type: 'bicycle', tint: [0.06, 0.68, 0.62], cruise: 17, label: 'Cyclist' },
-  { type: 'car', tint: [0.35, 0.4, 0.46], cruise: 58, label: 'Grey Crossover' },
+  { type: 'car', tint: [0.86, 0.89, 0.92], cruise: 68, label: 'Silver Sedan' },
+  { type: 'truck', tint: [0.85, 0.45, 0.12], cruise: 46, label: 'Freight Truck' },
+  { type: 'motorcycle', tint: [0.82, 0.16, 0.18], cruise: 64, label: 'Highway Bike' },
+  { type: 'car', tint: [0.14, 0.34, 0.62], cruise: 72, label: 'Blue Hatchback' },
+  { type: 'car', tint: [0.94, 0.75, 0.18], cruise: 56, label: 'Intercity Cab' },
+  { type: 'truck', tint: [0.16, 0.42, 0.56], cruise: 42, label: 'Carrier Truck' },
+  { type: 'car', tint: [0.95, 0.96, 0.97], cruise: 74, label: 'White SUV' },
+  { type: 'motorcycle', tint: [0.22, 0.25, 0.3], cruise: 54, label: 'Cruiser Bike' },
+  { type: 'car', tint: [0.35, 0.4, 0.46], cruise: 64, label: 'Grey Crossover' },
+  { type: 'car', tint: [0.76, 0.24, 0.2], cruise: 62, label: 'Crimson Sedan' },
+]
+
+const URBAN_LIVERIES: Array<{
+  type: SupportedRouteVehicle
+  tint: [number, number, number]
+  cruise: number
+  label: string
+}> = [
+  { type: 'car', tint: [0.86, 0.89, 0.92], cruise: 44, label: 'Silver Sedan' },
+  { type: 'motorcycle', tint: [0.22, 0.25, 0.3], cruise: 38, label: 'Commuter Bike' },
+  { type: 'car', tint: [0.94, 0.75, 0.18], cruise: 40, label: 'City Cab' },
+  { type: 'truck', tint: [0.85, 0.45, 0.12], cruise: 28, label: 'Delivery Truck' },
+  { type: 'car', tint: [0.14, 0.34, 0.62], cruise: 46, label: 'Blue Hatchback' },
+  { type: 'bicycle', tint: [0.06, 0.68, 0.62], cruise: 15, label: 'Cyclist' },
+  { type: 'motorcycle', tint: [0.82, 0.16, 0.18], cruise: 42, label: 'Sport Bike' },
+  { type: 'car', tint: [0.95, 0.96, 0.97], cruise: 48, label: 'White SUV' },
+  { type: 'car', tint: [0.35, 0.4, 0.46], cruise: 42, label: 'Grey Crossover' },
+  { type: 'bicycle', tint: [0.25, 0.56, 0.86], cruise: 14, label: 'Local Cyclist' },
 ]
 
 function shortestAngleDiffDeg(a: number, b: number): number {
@@ -76,6 +100,18 @@ function shortestAngleDiffDeg(a: number, b: number): number {
 
 function slerpAngleDeg(a: number, b: number, t: number): number {
   return (a + shortestAngleDiffDeg(a, b) * t + 360) % 360
+}
+
+function haversineMeters(a: LngLatCoordinate, b: LngLatCoordinate): number {
+  const R = 6_371_008.8
+  const dLat = ((b[1] - a[1]) * Math.PI) / 180
+  const dLng = ((b[0] - a[0]) * Math.PI) / 180
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a[1] * Math.PI) / 180) *
+      Math.cos((b[1] * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)))
 }
 
 function sampleTrackPoint(
@@ -133,6 +169,10 @@ interface TrafficBand {
   level: TrafficCongestionLevel
   speedKmh: number
   congestionPct: number
+  roadClass: string
+  isDivided: boolean
+  isBridge: boolean
+  junctionCount: number
 }
 
 function buildTrafficBands(
@@ -145,19 +185,51 @@ function buildTrafficBands(
         startM: 0,
         endM: Math.max(1, totalDistM),
         level: 'free',
-        speedKmh: 58,
-        congestionPct: 12,
+        speedKmh: 54,
+        congestionPct: 14,
+        roadClass: 'primary',
+        isDivided: false,
+        isBridge: false,
+        junctionCount: 0,
       },
     ]
   }
-  const n = traffic.segments.length
-  return traffic.segments.map((seg, i) => ({
-    startM: (i / n) * totalDistM,
-    endM: ((i + 1) / n) * totalDistM,
-    level: seg.congestionLevel,
-    speedKmh: seg.currentSpeedKmh,
-    congestionPct: seg.congestionPercent,
-  }))
+
+  const segLengths = traffic.segments.map((seg) => {
+    let d = 0
+    for (let i = 1; i < seg.coordinates.length; i += 1) {
+      d += haversineMeters(seg.coordinates[i - 1]!, seg.coordinates[i]!)
+    }
+    return Math.max(20, d)
+  })
+  const segSum = Math.max(1, segLengths.reduce((acc, v) => acc + v, 0))
+  const scale = Math.max(1, totalDistM) / segSum
+
+  const bands: TrafficBand[] = []
+  let acc = 0
+  for (let i = 0; i < traffic.segments.length; i += 1) {
+    const seg = traffic.segments[i]!
+    const len = segLengths[i]! * scale
+    const endM = i === traffic.segments.length - 1 ? totalDistM : acc + len
+    const roadClass = seg.roadClass ?? 'primary'
+    const isBridge = seg.isBridge ?? false
+    const isDivided =
+      seg.isDivided ??
+      (roadClass === 'motorway' || roadClass === 'trunk' || isBridge)
+    bands.push({
+      startM: acc,
+      endM,
+      level: seg.congestionLevel,
+      speedKmh: seg.currentSpeedKmh,
+      congestionPct: seg.congestionPercent,
+      roadClass,
+      isDivided,
+      isBridge,
+      junctionCount: seg.junctionCount ?? 0,
+    })
+    acc = endM
+  }
+  return bands
 }
 
 function queryBandAtDistance(
@@ -171,12 +243,32 @@ function queryBandAtDistance(
   return bands[0]!
 }
 
+function isHighwayOrBridgeBand(band: TrafficBand): boolean {
+  return (
+    band.roadClass === 'motorway' ||
+    band.roadClass === 'trunk' ||
+    band.roadClass === 'motorway_link' ||
+    band.roadClass === 'trunk_link' ||
+    band.isBridge
+  )
+}
+
+function pickSpecForLocation(
+  idx: number,
+  band: TrafficBand,
+): (typeof HIGHWAY_LIVERIES)[number] {
+  const table = isHighwayOrBridgeBand(band)
+    ? HIGHWAY_LIVERIES
+    : URBAN_LIVERIES
+  return table[idx % table.length]!
+}
+
 /**
- * Stateful simulator for realistic LHT Indian road NPC traffic:
- * - Spawns ambient trucks, cars, motorcycles & cycles along the active route
- * - Couples NPC speed & braking to backend Traffic segments (including queues/stops)
- * - Coordinates safe right-lane overtaking around slower vehicles for both NPCs & Hero
- * - Analyzes stopped-in-traffic queues and safe overtaking windows in real time
+ * Location-driven Indian road NPC traffic engine:
+ * - Maintains a live 380m rolling bubble centered on Hero's actual position
+ * - Adapts vehicle classes, speed waves, divider widths & one-way rules to backend OSM + real-time speed segments
+ * - Moves Hero & same-deck NPCs smoothly along elevated 3D flyover ramps & bridge decks
+ * - Coordinates LHT right-lane overtaking & intersection stop queues
  */
 export class NpcTrafficSimulator {
   private agents: NpcAgent[] = []
@@ -195,30 +287,38 @@ export class NpcTrafficSimulator {
     routeKey: string,
     heroAlongM: number,
     totalDistM: number,
+    bands: TrafficBand[],
   ): void {
     this.routeSignature = routeKey
-    this.heroLaneOffsetM = -0.35
+    this.heroLaneOffsetM = -0.55
     this.agents = []
 
-    const spanStart = Math.max(20, heroAlongM - 80)
-    const spanEnd = Math.min(totalDistM - 25, heroAlongM + 820)
-    const windowLen = Math.max(180, spanEnd - spanStart)
+    const spanStart = Math.max(12, heroAlongM - 105)
+    const spanEnd = Math.min(totalDistM - 12, heroAlongM + 275)
+    const windowLen = Math.max(160, spanEnd - spanStart)
 
-    const count = 12
+    const count = 10
     for (let i = 0; i < count; i += 1) {
-      const spec = NPC_LIVERIES[i % NPC_LIVERIES.length]!
-      const isOncoming = i % 4 === 3
-      const frac = (i + 0.35) / count
-      const alongM = Math.max(
-        15,
-        Math.min(totalDistM - 15, spanStart + frac * windowLen),
+      const frac = (i + 0.45) / count
+      let alongM = Math.max(
+        10,
+        Math.min(totalDistM - 10, spanStart + frac * windowLen),
       )
+      const isOncoming = i % 4 === 3
+      // Keep a strict safety exclusion zone around Hero at seed time so zero NPCs spawn on Hero's bumper
+      if (!isOncoming && alongM >= heroAlongM - 30 && alongM <= heroAlongM + 36) {
+        alongM = Math.min(totalDistM - 12, heroAlongM + 40 + i * 20)
+      }
+      const band = queryBandAtDistance(bands, alongM)
+      const spec = pickSpecForLocation(i, band)
       const baseLane = isOncoming
-        ? 5.0
+        ? band.isDivided
+          ? 6.6
+          : 3.9
         : spec.type === 'truck' || spec.type === 'bicycle'
           ? -1.65
           : i % 3 === 0
-            ? 0.2
+            ? 0.25
             : -1.1
       this.agents.push({
         id: i + 1,
@@ -226,14 +326,14 @@ export class NpcTrafficSimulator {
         direction: isOncoming ? -1 : 1,
         alongM,
         baseCruiseKmh: spec.cruise,
-        currentSpeedMps: (spec.cruise * 0.75) / 3.6,
+        currentSpeedMps: Math.min(spec.cruise, band.speedKmh) / 3.6,
         laneOffsetM: baseLane,
         targetLaneOffsetM: baseLane,
         rollDeg: 0,
         brakeIntensity: 0.1,
         tintRgb: spec.tint,
         label: spec.label,
-        stopPhase: i * 1.37,
+        stopPhase: i * 1.47,
       })
     }
   }
@@ -242,6 +342,7 @@ export class NpcTrafficSimulator {
     routeKey: string
     track: TrafficTrack
     traffic: CorridorTrafficResponse | null
+    elevatedSpans?: ElevatedSpanInterval[]
     heroAlongM: number
     heroSpeedKmh: number
     heroSizeScale: number
@@ -257,6 +358,7 @@ export class NpcTrafficSimulator {
       routeKey,
       track,
       traffic,
+      elevatedSpans = [],
       heroAlongM,
       heroSpeedKmh,
       heroSizeScale,
@@ -269,86 +371,122 @@ export class NpcTrafficSimulator {
       outNpcPoses,
     } = params
 
+    const bands = buildTrafficBands(traffic, track.totalDistM)
+
     if (this.routeSignature !== routeKey || this.agents.length === 0) {
-      this.seedPool(routeKey, heroAlongM, track.totalDistM)
+      this.seedPool(routeKey, heroAlongM, track.totalDistM, bands)
     }
 
-    const bands = buildTrafficBands(traffic, track.totalDistM)
     const heroBand = queryBandAtDistance(bands, heroAlongM)
     const timeSec = nowMs / 1000
 
-    // Recycle out-of-window NPCs smoothly around active view corridor (-140m .. +880m)
-    const minVisibleM = Math.max(10, heroAlongM - 150)
-    const maxVisibleM = Math.min(track.totalDistM - 10, heroAlongM + 860)
+    // Rolling location-centered traffic corridor window around Hero (-115m .. +265m)
+    const minVisibleM = Math.max(8, heroAlongM - 115)
+    const maxVisibleM = Math.min(track.totalDistM - 8, heroAlongM + 265)
 
     for (let i = 0; i < this.agents.length; i += 1) {
       const a = this.agents[i]!
-      if (a.alongM < minVisibleM - 40 || a.alongM > maxVisibleM + 40) {
+      if (a.alongM < minVisibleM - 25 || a.alongM > maxVisibleM + 25) {
         if (a.direction === 1) {
           a.alongM = Math.min(
             maxVisibleM,
-            heroAlongM + 260 + ((a.id * 97) % 520),
+            heroAlongM + 115 + ((a.id * 43 + Math.floor(timeSec * 7)) % 145),
           )
         } else {
           a.alongM = Math.min(
             maxVisibleM,
-            heroAlongM + 380 + ((a.id * 83) % 420),
+            heroAlongM + 145 + ((a.id * 53 + Math.floor(timeSec * 5)) % 115),
           )
         }
+        const respawnBand = queryBandAtDistance(bands, a.alongM)
+        const spec = pickSpecForLocation(a.id + Math.floor(a.alongM / 250), respawnBand)
+        a.vehicleType = spec.type
+        a.baseCruiseKmh = spec.cruise
+        a.tintRgb = spec.tint
+        a.label = spec.label
+        a.currentSpeedMps = Math.min(spec.cruise, respawnBand.speedKmh) / 3.6
       }
 
       const segBand = queryBandAtDistance(bands, a.alongM)
+      const isHighway = isHighwayOrBridgeBand(segBand)
 
-      // Compute authentic segment + stop-wave speed
-      let desiredKmh = Math.min(
-        a.baseCruiseKmh,
-        segBand.speedKmh * (a.vehicleType === 'truck' ? 0.72 : 0.96),
-      )
-
-      if (segBand.level === 'severe') {
-        const wave = Math.sin(timeSec * 0.72 + a.stopPhase)
-        desiredKmh = wave > -0.15 ? 0 : Math.min(14, segBand.speedKmh * 0.7)
-      } else if (segBand.level === 'heavy') {
-        const wave = Math.sin(timeSec * 0.55 + a.stopPhase)
-        desiredKmh = wave > 0.35 ? 3 : Math.min(20, segBand.speedKmh * 0.85)
+      // Never leave slow bicycles cruising onto highway/flyover sections
+      if (isHighway && a.vehicleType === 'bicycle') {
+        const rep = HIGHWAY_LIVERIES[a.id % HIGHWAY_LIVERIES.length]!
+        a.vehicleType = rep.type
+        a.baseCruiseKmh = rep.cruise
+        a.tintRgb = rep.tint
+        a.label = rep.label
       }
 
-      // Check car-following spacing against slower same-direction vehicles immediately ahead
+      let desiredKmh = Math.min(
+        a.baseCruiseKmh,
+        segBand.speedKmh * (a.vehicleType === 'truck' ? 0.74 : 0.98),
+      )
+
+      const junctionFactor = segBand.junctionCount >= 2 ? 0.35 : 0
+      if (segBand.level === 'severe') {
+        const wave = Math.sin(timeSec * 0.72 + a.stopPhase)
+        desiredKmh = wave > -0.18 ? 0 : Math.min(12, segBand.speedKmh * 0.65)
+      } else if (segBand.level === 'heavy' || (segBand.level === 'moderate' && junctionFactor > 0)) {
+        const wave = Math.sin(timeSec * 0.56 + a.stopPhase)
+        desiredKmh = wave > 0.32 ? 2 : Math.min(20, segBand.speedKmh * 0.85)
+      }
+
       let blockedAhead = false
-      let canNpcPass = a.direction === 1 && segBand.level !== 'severe' && a.vehicleType !== 'truck' && a.vehicleType !== 'bicycle'
+      let canNpcPass =
+        a.direction === 1 &&
+        segBand.level !== 'severe' &&
+        a.vehicleType !== 'truck' &&
+        a.vehicleType !== 'bicycle'
       let targetLane =
         a.direction === -1
-          ? 5.0
+          ? segBand.isDivided
+            ? 6.6
+            : 3.9
           : a.vehicleType === 'truck' || a.vehicleType === 'bicycle'
             ? -1.65
             : -1.0
 
       if (a.direction === 1) {
+        const sizeGain = Math.max(1, heroSizeScale * 1.15)
+        const selfSizeGap = Math.round((a.vehicleType === 'truck' ? 22 : 17) * sizeGain)
         for (let j = 0; j < this.agents.length; j += 1) {
           if (i === j) continue
           const other = this.agents[j]!
           if (other.direction !== 1) continue
           const gap = other.alongM - a.alongM
-          if (gap > 0 && gap < 34) {
-            const sameLane = Math.abs(other.laneOffsetM - a.laneOffsetM) < 1.35
-            if (sameLane && gap < 22) {
-              blockedAhead = true
-              desiredKmh = Math.min(desiredKmh, other.currentSpeedMps * 3.6 * 0.88)
-            }
-            if (Math.abs(other.laneOffsetM - 1.55) < 1.25) {
-              canNpcPass = false
+          const sameLane = Math.abs(other.laneOffsetM - a.laneOffsetM) < 1.65
+          if (sameLane && gap >= -6 && gap < selfSizeGap + 18) {
+            blockedAhead = true
+            const minClearM =
+              other.vehicleType === 'truck'
+                ? Math.max(selfSizeGap, Math.round(22 * sizeGain))
+                : selfSizeGap
+            if (gap < minClearM) {
+              a.currentSpeedMps = Math.min(a.currentSpeedMps, other.currentSpeedMps * 0.65)
+              desiredKmh = 0
+            } else if (gap < minClearM + 10) {
+              desiredKmh = Math.min(
+                desiredKmh,
+                other.currentSpeedMps * 3.6 * 0.84,
+              )
             }
           }
+          if (gap > -6 && gap < 36 && Math.abs(other.laneOffsetM - 1.55) < 1.35) {
+            canNpcPass = false
+          }
         }
-        // Keep safe following buffer behind/near Hero so scaled shadows never overlap
-        const heroGap = heroAlongM - a.alongM
-        const safeSep = Math.max(13, 9.5 * heroSizeScale)
-        if (Math.abs(heroGap) < safeSep + 4 && Math.abs(a.laneOffsetM - this.heroLaneOffsetM) < 1.5) {
-          if (heroGap > 0) {
-            desiredKmh =
-              heroGap < safeSep * 0.88
-                ? 0
-                : Math.min(desiredKmh, heroSpeedKmh * 0.55)
+        // Keep clean safety buffer behind & ahead of Hero across all zoom/scale levels
+        const heroFrontGap = a.alongM - heroAlongM
+        const heroBackGap = heroAlongM - a.alongM
+        const heroMinSep = Math.max(19, Math.round(14 * sizeGain))
+        if (Math.abs(a.laneOffsetM - this.heroLaneOffsetM) < 1.85) {
+          if (heroBackGap >= 0 && heroBackGap < heroMinSep) {
+            a.currentSpeedMps = Math.min(a.currentSpeedMps, heroSpeedKmh / 3.6)
+            desiredKmh = 0
+          } else if (heroFrontGap >= 0 && heroFrontGap < heroMinSep) {
+            desiredKmh = Math.max(desiredKmh, heroSpeedKmh + 8)
           }
         }
         if (blockedAhead && canNpcPass && desiredKmh < a.baseCruiseKmh * 0.8) {
@@ -385,7 +523,45 @@ export class NpcTrafficSimulator {
       a.alongM = Math.max(5, Math.min(track.totalDistM - 5, a.alongM + stepM))
     }
 
-    // --- Hero Overtake, Traffic Queue & Real-Time Stop Analysis ---
+    // --- Monotonic 2-Way Lane Relaxation Sweep: guarantees zero bumper/shadow overlap at any scale ---
+    const relaxGain = Math.max(1, heroSizeScale * 1.15)
+    const heroClearM = Math.max(21, Math.round(16 * relaxGain))
+    const leftSameDir = this.agents.filter((ag) => ag.direction === 1 && ag.laneOffsetM < 0.7)
+    const rightSameDir = this.agents.filter((ag) => ag.direction === 1 && ag.laneOffsetM >= 0.7)
+
+    const leftLead = leftSameDir
+      .filter((ag) => ag.alongM >= heroAlongM - 3)
+      .sort((x, y) => x.alongM - y.alongM)
+    let frontCursor = heroAlongM + heroClearM
+    for (const ag of leftLead) {
+      if (ag.alongM < frontCursor) {
+        ag.alongM = Math.min(track.totalDistM - 6, frontCursor)
+      }
+      frontCursor = ag.alongM + Math.round((ag.vehicleType === 'truck' ? 23 : 18) * relaxGain)
+    }
+
+    const leftRear = leftSameDir
+      .filter((ag) => ag.alongM < heroAlongM - 3)
+      .sort((x, y) => y.alongM - x.alongM)
+    let rearCursor = heroAlongM - heroClearM
+    for (const ag of leftRear) {
+      if (ag.alongM > rearCursor) {
+        ag.alongM = Math.max(6, rearCursor)
+      }
+      rearCursor = ag.alongM - Math.round((ag.vehicleType === 'truck' ? 23 : 18) * relaxGain)
+    }
+
+    rightSameDir.sort((x, y) => x.alongM - y.alongM)
+    for (let r = 1; r < rightSameDir.length; r += 1) {
+      const prevR = rightSameDir[r - 1]!
+      const curR = rightSameDir[r]!
+      const minGapR = Math.round(18 * relaxGain)
+      if (curR.alongM - prevR.alongM < minGapR) {
+        curR.alongM = Math.min(track.totalDistM - 6, prevR.alongM + minGapR)
+      }
+    }
+
+    // --- Hero Overtake, Location Traffic Queue & Flyover Elevation Analysis ---
     let nearestAhead: { npc: NpcAgent; gapM: number } | null = null
     let stoppedOrCrawlingAhead = 0
     let sumQueueKmh = 0
@@ -395,7 +571,7 @@ export class NpcTrafficSimulator {
     for (const a of this.agents) {
       if (a.direction !== 1) continue
       const gap = a.alongM - heroAlongM
-      if (gap >= 4 && gap <= 260) {
+      if (gap >= 4 && gap <= 220) {
         const npcKmh = a.currentSpeedMps * 3.6
         if (npcKmh <= 22) {
           stoppedOrCrawlingAhead += 1
@@ -405,14 +581,19 @@ export class NpcTrafficSimulator {
           rightLaneBusy = true
         }
         if (
-          gap <= 95 &&
+          gap <= 90 &&
           Math.abs(a.laneOffsetM - (-0.8)) < 1.65 &&
           (!nearestAhead || gap < nearestAhead.gapM)
         ) {
           nearestAhead = { npc: a, gapM: gap }
         }
       }
-      if (gap < 0 && gap >= -24 && a.laneOffsetM > 0.8 && a.currentSpeedMps * 3.6 > heroSpeedKmh + 6) {
+      if (
+        gap < 0 &&
+        gap >= -24 &&
+        a.laneOffsetM > 0.8 &&
+        a.currentSpeedMps * 3.6 > heroSpeedKmh + 6
+      ) {
         overtakingHeroNpc = a
       }
     }
@@ -423,7 +604,7 @@ export class NpcTrafficSimulator {
     const heavyTrafficBlock =
       heroBand.level === 'severe' || stoppedOrCrawlingAhead >= 3
 
-    let desiredHeroLane = -0.55 // Left-Hand Traffic natural lane center
+    let desiredHeroLane = -0.55
     let heroTargetSpeedCapKmh: number | null = null
     let heroForceBrake = false
 
@@ -462,7 +643,7 @@ export class NpcTrafficSimulator {
           heroSpeedKmh < 6 || avgQueueKmh < 8
             ? `Traffic Halt Ahead (${heroBand.congestionPct}%)`
             : `Slow Traffic Queue (${heroBand.congestionPct}%)`,
-        detail: `${Math.max(1, stoppedOrCrawlingAhead)} vehicles queued ahead (~${avgQueueKmh} km/h) · Hold left lane, avoid blind divider overtakes (+~${queueDelayMin} min delay).`,
+        detail: `${Math.max(1, stoppedOrCrawlingAhead)} vehicles queued (~${avgQueueKmh} km/h) · Hold left lane, avoid blind overtakes (+~${queueDelayMin} min).`,
         stoppedVehiclesAhead: Math.max(1, stoppedOrCrawlingAhead),
         nearestAheadMeters: nearestAhead ? Math.round(nearestAhead.gapM) : null,
         nearestAheadSpeedKmh: nearestAhead
@@ -473,20 +654,24 @@ export class NpcTrafficSimulator {
     } else if (
       nearestAhead &&
       nearestAhead.gapM <= 64 &&
-      nearestAhead.npc.currentSpeedMps * 3.6 < Math.max(heroSpeedKmh - 6, heroBand.speedKmh - 5)
+      nearestAhead.npc.currentSpeedMps * 3.6 <
+        Math.max(heroSpeedKmh - 6, heroBand.speedKmh - 5)
     ) {
       const aheadKmh = Math.round(nearestAhead.npc.currentSpeedMps * 3.6)
-      const canSafelyOvertake = !upcomingHazardBlock && !rightLaneBusy && nowMs >= this.overtakeCooldownUntilMs
+      const canSafelyOvertake =
+        !upcomingHazardBlock &&
+        !rightLaneBusy &&
+        nowMs >= this.overtakeCooldownUntilMs
 
       if (canSafelyOvertake) {
-        desiredHeroLane = 1.65 // Smooth Indian LHT right-lane overtake!
+        desiredHeroLane = 1.65
         heroTargetSpeedCapKmh = isLiveNav ? null : Math.min(76, aheadKmh + 18)
         analysis = {
           status: isLiveNav ? 'can_overtake' : 'overtaking',
           headline: isLiveNav
-            ? `Clear Right Lane · Can Overtake ${nearestAhead.npc.label}`
+            ? `Right Clear · Can Overtake ${nearestAhead.npc.label}`
             : `Overtaking ${nearestAhead.npc.label} on Right`,
-          detail: `Ahead vehicle at ~${aheadKmh} km/h (${Math.round(nearestAhead.gapM)} m). Right passing lane clear with no imminent turn/flyover fork.`,
+          detail: `Ahead at ~${aheadKmh} km/h (${Math.round(nearestAhead.gapM)} m). Passing lane clear.`,
           stoppedVehiclesAhead: stoppedOrCrawlingAhead,
           nearestAheadMeters: Math.round(nearestAhead.gapM),
           nearestAheadSpeedKmh: aheadKmh,
@@ -500,12 +685,12 @@ export class NpcTrafficSimulator {
           distanceToFlyoverSplitM !== null && distanceToFlyoverSplitM <= 200
             ? 'Flyover split ahead'
             : distanceToNextTurnM <= 165
-              ? 'Upcoming turn'
-              : 'Traffic in passing lane'
+              ? 'Turn ahead'
+              : 'Right lane occupied'
         analysis = {
           status: 'hold_lane',
-          headline: `Hold Lane · Slower ${nearestAhead.npc.label}`,
-          detail: `${reason} — match ${aheadKmh} km/h and wait before overtaking.`,
+          headline: `Hold Lane · ${nearestAhead.npc.label}`,
+          detail: `${reason} — match ${aheadKmh} km/h before passing.`,
           stoppedVehiclesAhead: stoppedOrCrawlingAhead,
           nearestAheadMeters: Math.round(nearestAhead.gapM),
           nearestAheadSpeedKmh: aheadKmh,
@@ -517,11 +702,11 @@ export class NpcTrafficSimulator {
       analysis = {
         status: 'hold_lane',
         headline: `Watch Right · ${overtakingHeroNpc.label} Passing`,
-        detail: `Faster vehicle passing on right lane (~${Math.round(overtakingHeroNpc.currentSpeedMps * 3.6)} km/h).`,
+        detail: `Vehicle passing on right (~${Math.round(overtakingHeroNpc.currentSpeedMps * 3.6)} km/h).`,
         stoppedVehiclesAhead: stoppedOrCrawlingAhead,
         nearestAheadMeters: nearestAhead ? Math.round(nearestAhead.gapM) : null,
         nearestAheadSpeedKmh: nearestAhead
-          ? Math.round(nearestAhead.npc.currentSpeedMps * 3.6)
+          ? Math.round(overtakingHeroNpc.currentSpeedMps * 3.6)
           : null,
         estimatedQueueWaitMin: null,
       }
@@ -532,8 +717,8 @@ export class NpcTrafficSimulator {
       }
       analysis = {
         status: 'clear',
-        headline: `Road Flow Smooth · ${Math.round(heroBand.speedKmh)} km/h`,
-        detail: `${heroBand.level === 'moderate' ? 'Moderate corridor flow' : 'Clear lane ahead'} with normal spacing.`,
+        headline: `Traffic Smooth · ${Math.round(heroBand.speedKmh)} km/h`,
+        detail: `${heroBand.level === 'moderate' ? 'Moderate city flow' : 'Clear lane ahead'}.`,
         stoppedVehiclesAhead: stoppedOrCrawlingAhead,
         nearestAheadMeters: nearestAhead ? Math.round(nearestAhead.gapM) : null,
         nearestAheadSpeedKmh: nearestAhead
@@ -543,14 +728,24 @@ export class NpcTrafficSimulator {
       }
     }
 
-    // Smooth lateral lane transition for Hero (LHT lane keeping & overtaking arc)
     this.heroLaneOffsetM +=
       (desiredHeroLane - this.heroLaneOffsetM) * (1 - Math.exp(-3.5 * dtSec))
 
-    // Emit GPU pose snapshots for all NPC vehicles inside visible corridor
+    const heroElev = sampleRouteFlyoverElevation(elevatedSpans, heroAlongM)
+
     outNpcPoses.length = 0
     for (const a of this.agents) {
       if (a.alongM < minVisibleM || a.alongM > maxVisibleM) continue
+      const npcElev =
+        a.direction === 1
+          ? sampleRouteFlyoverElevation(elevatedSpans, a.alongM)
+          : { elevationMeters: 0, slopePitchDeg: 0 }
+
+      // Keep one-way flyover decks clean of oncoming traffic while hero or ramp spans are active
+      if (a.direction === -1 && sampleRouteFlyoverElevation(elevatedSpans, a.alongM).elevationMeters > 0.8) {
+        continue
+      }
+
       const sample = sampleTrackPoint(track, a.alongM)
       const [lng, lat] = offsetLatLngByBearing(
         sample.lng,
@@ -566,7 +761,8 @@ export class NpcTrafficSimulator {
         latitude: lat,
         bearingDeg: visualBearing,
         rollDeg: a.rollDeg,
-        pitchDeg: a.brakeIntensity > 0.6 ? -1.4 : 0,
+        pitchDeg: (a.brakeIntensity > 0.6 ? -1.4 : 0) + npcElev.slopePitchDeg,
+        elevationMeters: npcElev.elevationMeters,
         brakeIntensity: a.brakeIntensity,
         speedKmh: Math.round(a.currentSpeedMps * 3.6),
         sizeScale: Math.max(0.85, heroSizeScale * 0.92),
@@ -580,6 +776,8 @@ export class NpcTrafficSimulator {
       heroLaneOffsetM: this.heroLaneOffsetM,
       heroTargetSpeedCapKmh,
       heroForceBrake,
+      heroElevationMeters: heroElev.elevationMeters,
+      heroSlopePitchDeg: heroElev.slopePitchDeg,
       analysis,
     }
   }

@@ -272,7 +272,7 @@ export function TrafficCorridorLayer({
       } catch {
         // Ignore mid-style reload
       }
-    }, 240)
+    }, 900)
 
     return () => {
       window.clearInterval(intervalId)

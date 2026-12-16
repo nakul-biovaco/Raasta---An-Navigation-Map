@@ -6,7 +6,9 @@ import type {
   CustomRenderMethodInput,
   Map as MapLibreMap,
 } from 'maplibre-gl'
+import type { RouteResponse } from '@raasta/shared-types'
 import type { SupportedRouteVehicle } from '../../hooks/useRouteCalculation'
+import { buildFlyoverStructuresForRoute } from '../../utils/flyover3DMesh'
 import { getVehicleMeshData } from '../../utils/vehicle3DMesh'
 
 export const VEHICLE_3D_LAYER_ID = 'raasta-3d-vehicle-layer'
@@ -32,6 +34,7 @@ export interface VehiclePose {
   bearingDeg: number
   rollDeg: number
   pitchDeg?: number
+  elevationMeters?: number
   brakeIntensity?: number
   speedKmh: number
   sizeScale: number
@@ -47,6 +50,7 @@ interface Vehicle3DLayerProps {
   styleRevision: number
   poseRef: RefObject<VehiclePose>
   npcPosesRef?: RefObject<VehiclePose[]>
+  activeRoute?: RouteResponse | null
 }
 
 interface CompiledGpuMesh {
@@ -257,6 +261,26 @@ function writeDoublePrecisionMvp(
   }
 }
 
+function writeStaticWorldMvp(
+  out: Float32Array,
+  projMat: ArrayLike<number>,
+  mx: number,
+  my: number,
+  mz: number,
+  meterScale: number,
+): void {
+  for (let row = 0; row < 4; row += 1) {
+    out[row] = projMat[row]! * meterScale
+    out[4 + row] = projMat[4 + row]! * meterScale
+    out[8 + row] = projMat[8 + row]! * meterScale
+    out[12 + row] =
+      projMat[row]! * mx +
+      projMat[4 + row]! * my +
+      projMat[8 + row]! * mz +
+      projMat[12 + row]!
+  }
+}
+
 function computeAdaptiveScaleMultiplier(
   zoom: number,
   userScaleMultiplier: number,
@@ -312,6 +336,7 @@ export function Vehicle3DLayer({
   styleRevision,
   poseRef,
   npcPosesRef,
+  activeRoute = null,
 }: Vehicle3DLayerProps) {
   useEffect(() => {
     const map = mapRef.current
@@ -322,6 +347,12 @@ export function Vehicle3DLayer({
     let program: WebGLProgram | null = null
     let vao: WebGLVertexArrayObject | null = null
     const gpuMeshes = new Map<SupportedRouteVehicle, CompiledGpuMesh>()
+    let flyoverGpu: {
+      buffer: WebGLBuffer
+      vertexCount: number
+      refLng: number
+      refLat: number
+    } | null = null
     const mvpScratch = new Float32Array(16)
     let heroWheelAngleRad = 0
     let npcWheelAngleRad = 0
@@ -400,7 +431,7 @@ export function Vehicle3DLayer({
 
       const merc = MercatorCoordinate.fromLngLat(
         [pose.longitude, pose.latitude],
-        terrainAlt,
+        terrainAlt + (pose.elevationMeters ?? 0),
       )
 
       const scale =
@@ -411,8 +442,8 @@ export function Vehicle3DLayer({
       const bounceMeters = pose.isMoving
         ? (0.014 + speedNorm * 0.02) * Math.sin(nowMs * 0.015 + pose.longitude * 50)
         : 0
-      // Lift cleanly (+0.07m scaled) above flat asphalt lane/traffic ribbons
-      const mz = merc.z + (0.07 + bounceMeters) * merc.meterInMercatorCoordinateUnits()
+      // Lift cleanly (+0.08m scaled) above flat asphalt lane/traffic ribbons or concrete deck
+      const mz = merc.z + (0.08 + bounceMeters) * merc.meterInMercatorCoordinateUnits()
 
       const hRad = (pose.bearingDeg * Math.PI) / 180
       const cosH = Math.cos(hRad)
@@ -518,13 +549,38 @@ export function Vehicle3DLayer({
         for (const kind of ['car', 'motorcycle', 'bicycle', 'truck'] as const) {
           uploadVehicleMesh(gl2, kind)
         }
+        const flyCpu = buildFlyoverStructuresForRoute(activeRoute)
+        if (flyCpu && flyCpu.vertexCount > 0) {
+          const buf = gl2.createBuffer()
+          if (buf) {
+            gl2.bindBuffer(gl2.ARRAY_BUFFER, buf)
+            gl2.bufferData(gl2.ARRAY_BUFFER, flyCpu.vertices, gl2.STATIC_DRAW)
+            flyoverGpu = {
+              buffer: buf,
+              vertexCount: flyCpu.vertexCount,
+              refLng: flyCpu.refLng,
+              refLat: flyCpu.refLat,
+            }
+          }
+        }
       },
 
       render(gl, options: CustomRenderMethodInput) {
         const heroPose = poseRef.current
         const npcPoses = npcPosesRef?.current ?? []
-        const hasVisibleNpc = npcPoses.some((p) => p.visible)
-        if ((!heroPose || !heroPose.visible) && !hasVisibleNpc) {
+        let hasVisibleNpc = false
+        for (let i = 0; i < npcPoses.length; i += 1) {
+          if (npcPoses[i]!.visible) {
+            hasVisibleNpc = true
+            break
+          }
+        }
+        const zoom = map.getZoom()
+        const pitch = map.getPitch()
+        const drawFlyover3D =
+          flyoverGpu !== null && zoom >= 12.6 && pitch >= 5
+
+        if ((!heroPose || !heroPose.visible) && !hasVisibleNpc && !drawFlyover3D) {
           return
         }
         if (!program || !uMvpLoc) return
@@ -551,7 +607,7 @@ export function Vehicle3DLayer({
 
         if (uViewDirLoc) {
           const camBearingRad = (map.getBearing() * Math.PI) / 180
-          const camPitchRad = (Math.min(85, map.getPitch()) * Math.PI) / 180
+          const camPitchRad = (Math.min(85, pitch) * Math.PI) / 180
           gl2.uniform3f(
             uViewDirLoc,
             -Math.sin(camBearingRad) * Math.sin(camPitchRad),
@@ -572,7 +628,42 @@ export function Vehicle3DLayer({
           gl2.ONE_MINUS_SRC_ALPHA,
         )
 
-        const zoom = map.getZoom()
+        // 0. Architectural 3D Flyover Decks, Ramps, Concrete Piers & Underpass Portals
+        if (drawFlyover3D && flyoverGpu) {
+          const terrainRefAlt =
+            typeof map.queryTerrainElevation === 'function'
+              ? (map.queryTerrainElevation([flyoverGpu.refLng, flyoverGpu.refLat]) ?? 0)
+              : 0
+          const mercRef = MercatorCoordinate.fromLngLat(
+            [flyoverGpu.refLng, flyoverGpu.refLat],
+            terrainRefAlt,
+          )
+          const meterUnit = mercRef.meterInMercatorCoordinateUnits()
+          writeStaticWorldMvp(
+            mvpScratch,
+            options.defaultProjectionData.mainMatrix,
+            mercRef.x,
+            mercRef.y,
+            mercRef.z,
+            meterUnit,
+          )
+          bindMeshAttributes(gl2, {
+            buffer: flyoverGpu.buffer,
+            vertexCount: flyoverGpu.vertexCount,
+          })
+          gl2.uniformMatrix4fv(uMvpLoc, false, mvpScratch)
+          gl2.uniform1f(uCosLoc, 1.0)
+          gl2.uniform1f(uSinLoc, 0.0)
+          gl2.uniform1f(uCosRollLoc, 1.0)
+          gl2.uniform1f(uSinRollLoc, 0.0)
+          if (uCosPitchLoc) gl2.uniform1f(uCosPitchLoc, 1.0)
+          if (uSinPitchLoc) gl2.uniform1f(uSinPitchLoc, 0.0)
+          if (uWheelAngleLoc) gl2.uniform1f(uWheelAngleLoc, 0.0)
+          if (uBrakeGlowLoc) gl2.uniform1f(uBrakeGlowLoc, 0.1)
+          if (uUseTintLoc) gl2.uniform1f(uUseTintLoc, 0.0)
+          if (uTintColorLoc) gl2.uniform3f(uTintColorLoc, 1.0, 1.0, 1.0)
+          gl2.drawArrays(gl2.TRIANGLES, 0, flyoverGpu.vertexCount)
+        }
 
         // 1. Render ambient NPC traffic vehicles on the corridor
         for (let i = 0; i < npcPoses.length; i += 1) {
@@ -597,10 +688,6 @@ export function Vehicle3DLayer({
           gl2.bindVertexArray(null)
         }
         gl2.bindBuffer(gl2.ARRAY_BUFFER, null)
-
-        if (heroPose?.isMoving || hasVisibleNpc) {
-          map.triggerRepaint()
-        }
       },
 
       onRemove(_mapInstance, gl) {
@@ -609,6 +696,10 @@ export function Vehicle3DLayer({
           gl2.deleteBuffer(m.buffer)
         }
         gpuMeshes.clear()
+        if (flyoverGpu) {
+          gl2.deleteBuffer(flyoverGpu.buffer)
+          flyoverGpu = null
+        }
         if (vao) {
           gl2.deleteVertexArray(vao)
           vao = null
@@ -649,7 +740,7 @@ export function Vehicle3DLayer({
         // Map already destroyed
       }
     }
-  }, [isStyleReady, mapRef, npcPosesRef, poseRef, styleRevision])
+  }, [activeRoute, isStyleReady, mapRef, npcPosesRef, poseRef, styleRevision])
 
   return null
 }

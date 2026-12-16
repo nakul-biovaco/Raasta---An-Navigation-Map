@@ -455,3 +455,41 @@ export function CheckIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+export function FuelPumpIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M4 16.5h8V4.5A1.5 1.5 0 0 0 10.5 3h-5A1.5 1.5 0 0 0 4 4.5v12Z" />
+      <path d="M6.2 6h3.6v3H6.2z" />
+      <path d="M12 7.5h1.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 0 3 0V7.5L15.8 5" />
+    </svg>
+  )
+}
+
+export function HospitalCrossIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.85}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <rect x="3" y="3" width="14" height="14" rx="3.5" />
+      <path d="M10 6.8v6.4M6.8 10h6.4" />
+    </svg>
+  )
+}
+
+

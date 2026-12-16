@@ -154,7 +154,7 @@ export class OpenFreeMapTileStore {
     const template = await this.resolveTileTemplate()
     const snapshot = this.getSnapshotBucket(template)
 
-    const CONCURRENCY = 8
+    const CONCURRENCY = 14
     const loaded: LoadedTransportTile[] = []
 
     for (let i = 0; i < coords.length; i += CONCURRENCY) {

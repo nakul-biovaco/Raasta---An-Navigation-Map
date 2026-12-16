@@ -5,7 +5,7 @@ import type {
 } from '@raasta/shared-types'
 
 const LOCAL_DEFAULT_API_URL = 'http://localhost:4000/api/v1'
-const DEFAULT_REQUEST_TIMEOUT_MS = 25000
+const DEFAULT_REQUEST_TIMEOUT_MS = 45000
 
 export function isLocalDevelopmentHost(): boolean {
   if (typeof window === 'undefined') return true

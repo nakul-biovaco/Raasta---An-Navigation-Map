@@ -227,43 +227,47 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
       destCoord,
     )
 
-    let loadedTiles
-    try {
-      loadedTiles = await this.tileStore.loadTiles(tileCoords)
-    } catch (error) {
-      throw new UpstreamRoutingException({
-        code: 'ROUTING_PROVIDER_UNAVAILABLE',
-        message:
-          error instanceof Error
-            ? `Open road geometry tiles unavailable: ${error.message}`
-            : 'Unable to load open road geometry tiles right now.',
-        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
-        provider: this.getProviderName(),
-      })
-    }
+    let solvedList: SolvedNativeRoute[]
+    {
+      let loadedTiles
+      try {
+        loadedTiles = await this.tileStore.loadTiles(tileCoords)
+      } catch (error) {
+        throw new UpstreamRoutingException({
+          code: 'ROUTING_PROVIDER_UNAVAILABLE',
+          message:
+            error instanceof Error
+              ? `Open road geometry tiles unavailable: ${error.message}`
+              : 'Unable to load open road geometry tiles right now.',
+          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+          provider: this.getProviderName(),
+        })
+      }
 
-    if (loadedTiles.length === 0) {
-      throw new NoRouteFoundException(
-        this.getProviderName(),
-        'No mapped road network tiles exist near the selected locations.',
+      if (loadedTiles.length === 0) {
+        throw new NoRouteFoundException(
+          this.getProviderName(),
+          'No mapped road network tiles exist near the selected locations.',
+        )
+      }
+
+      const graph = buildRoadGraphFromTiles(zoom, loadedTiles)
+      loadedTiles.length = 0
+
+      solvedList = solveMultiRoutesOnGraph(
+        graph,
+        originCoord,
+        destCoord,
+        request.vehicleCategory,
+        {
+          mode: request.preferenceMode,
+          timeVsDistanceBias: request.timeVsDistanceBias,
+          avoidTolls: request.avoidTolls,
+          avoidHighways: request.avoidHighways,
+        },
+        maxRoutes,
       )
     }
-
-    const graph = buildRoadGraphFromTiles(zoom, loadedTiles)
-
-    let solvedList = solveMultiRoutesOnGraph(
-      graph,
-      originCoord,
-      destCoord,
-      request.vehicleCategory,
-      {
-        mode: request.preferenceMode,
-        timeVsDistanceBias: request.timeVsDistanceBias,
-        avoidTolls: request.avoidTolls,
-        avoidHighways: request.avoidHighways,
-      },
-      maxRoutes,
-    )
 
     if (solvedList.length === 0 || solvedList[0]!.coordinates.length < 2) {
       throw new NoRouteFoundException(
@@ -282,7 +286,7 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
           destCoord[1],
         )
         const targetZoom: 12 | 14 = straightMeters <= 220_000 ? 14 : 12
-        const maxRefineTiles = targetZoom === 14 ? 260 : 180
+        const maxRefineTiles = targetZoom === 14 ? 110 : 90
         const { tiles: refineCoords, endpointTileSet } =
           collectRefinementTilesForRoutes(
             solvedList.map((r) => r.coordinates),
@@ -298,10 +302,12 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
             endpointTileSet,
             straightMeters <= 75_000,
           )
+          rawRefineTiles.length = 0
           const refinedGraph = buildRoadGraphFromTiles(
             targetZoom,
             filteredRefineTiles,
           )
+          filteredRefineTiles.length = 0
           solvedList = refineRoutesOnHighResGraph(
             refinedGraph,
             solvedList,

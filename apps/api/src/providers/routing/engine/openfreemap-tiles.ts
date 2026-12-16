@@ -10,7 +10,9 @@ import {
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TEMPLATE_TTL_MS = 60 * 60 * 1000
-const MEMORY_CACHE_LIMIT = 240
+const MEMORY_CACHE_LIMIT = 36
+
+const SHARED_MEMORY_CACHE = new Map<string, DecodedTransportTile>()
 
 interface TileTemplateState {
   template: string
@@ -70,7 +72,7 @@ export function tilePixelToLngLat(
 export class OpenFreeMapTileStore {
   private templateState: TileTemplateState | null = null
   private templatePromise: Promise<string> | null = null
-  private readonly memoryCache = new Map<string, DecodedTransportTile>()
+  private readonly memoryCache = SHARED_MEMORY_CACHE
   private readonly cacheRootDir = path.resolve(
     process.cwd(),
     '.cache',
@@ -152,7 +154,7 @@ export class OpenFreeMapTileStore {
     const template = await this.resolveTileTemplate()
     const snapshot = this.getSnapshotBucket(template)
 
-    const CONCURRENCY = 28
+    const CONCURRENCY = 8
     const loaded: LoadedTransportTile[] = []
 
     for (let i = 0; i < coords.length; i += CONCURRENCY) {
@@ -175,7 +177,7 @@ export class OpenFreeMapTileStore {
   async loadPoiTiles(coords: TileCoord[]): Promise<LoadedPoiTile[]> {
     const template = await this.resolveTileTemplate()
     const snapshot = this.getSnapshotBucket(template)
-    const CONCURRENCY = 20
+    const CONCURRENCY = 6
     const loaded: LoadedPoiTile[] = []
 
     for (let i = 0; i < coords.length; i += CONCURRENCY) {

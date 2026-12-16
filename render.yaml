@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev --no-audit --no-fund && npm run build && npm --prefix apps/api install --include=dev --no-audit --no-fund && npm --prefix apps/api run build
-    startCommand: node apps/api/dist/apps/api/src/main.js
+    startCommand: node --max-old-space-size=384 apps/api/dist/apps/api/src/main.js
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV

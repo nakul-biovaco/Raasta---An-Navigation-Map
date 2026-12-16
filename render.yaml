@@ -3,7 +3,7 @@ services:
     name: raasta-ai-india
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build && npm --prefix apps/api ci && npm --prefix apps/api run build
+    buildCommand: npm ci --include=dev && npm run build && npm --prefix apps/api ci --include=dev && npm --prefix apps/api run build
     startCommand: node apps/api/dist/apps/api/src/main.js
     healthCheckPath: /api/v1/health
     envVars:
@@ -18,4 +18,4 @@ services:
       - key: VITE_MAPTILER_API_KEY
         sync: false
       - key: TOMTOM_API_KEY
-        sync: false
+        value: ''

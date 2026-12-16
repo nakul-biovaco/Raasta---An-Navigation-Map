@@ -15,7 +15,10 @@ import {
   solveMultiRoutesOnGraph,
   type SolvedNativeRoute,
 } from './engine/astar-router'
-import { OpenFreeMapTileStore } from './engine/openfreemap-tiles'
+import {
+  clearSharedTileMemoryCache,
+  OpenFreeMapTileStore,
+} from './engine/openfreemap-tiles'
 import {
   buildRoadGraphFromTiles,
   collectRefinementTilesForRoutes,
@@ -277,7 +280,9 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
     }
 
     // Stage 2: Refine coarse corridors onto exact OpenFreeMap z14/z12 road geometry
-    if (zoom < 14) {
+    // On low-RAM Render 512MB containers, skip redundant Stage 2 when zoom >= 12 already carries arterial geometry
+    const skipStage2ForMemory = process.env.RENDER === 'true' && zoom >= 12
+    if (zoom < 14 && !skipStage2ForMemory) {
       try {
         const straightMeters = haversineMeters(
           originCoord[0],
@@ -286,7 +291,12 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
           destCoord[1],
         )
         const targetZoom: 12 | 14 = straightMeters <= 95_000 ? 14 : 12
-        const maxRefineTiles = targetZoom === 14 ? 44 : 44
+        const maxRefineTiles =
+          process.env.RENDER === 'true'
+            ? 18
+            : targetZoom === 14
+              ? 44
+              : 44
         const { tiles: refineCoords, endpointTileSet } =
           collectRefinementTilesForRoutes(
             solvedList.map((r) => r.coordinates),
@@ -319,6 +329,10 @@ export class RaastaNativeRoutingProvider implements RoutingProvider {
       } catch {
         // Keep verified coarse routes cleanly if high-resolution tile refinement hits transient CDN error.
       }
+    }
+
+    if (process.env.RENDER === 'true' || process.env.NODE_ENV === 'production') {
+      clearSharedTileMemoryCache()
     }
 
     return solvedList

@@ -100,16 +100,18 @@ async function bootstrap(): Promise<void> {
     }),
   )
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('RaastaAI India API')
-    .setDescription(
-      'Modular monolith REST API foundation for routing providers, vehicle profiles, geocoding, maps metadata, and dependency health checks.',
-    )
-    .setVersion(version)
-    .build()
+  if (nodeEnv !== 'production') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('RaastaAI India API')
+      .setDescription(
+        'Modular monolith REST API foundation for routing providers, vehicle profiles, geocoding, maps metadata, and dependency health checks.',
+      )
+      .setVersion(version)
+      .build()
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig)
-  SwaggerModule.setup('api/docs', app, document)
+    const document = SwaggerModule.createDocument(app, swaggerConfig)
+    SwaggerModule.setup('api/docs', app, document)
+  }
 
   // When frontend `dist/` is built in unified full-stack deploy (Render/Railway/Docker), serve it seamlessly on `/`
   const distDir = resolveFrontendDistDir()

@@ -10,9 +10,13 @@ import {
 
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TEMPLATE_TTL_MS = 60 * 60 * 1000
-const MEMORY_CACHE_LIMIT = 12
+const MEMORY_CACHE_LIMIT = 8
 
 const SHARED_MEMORY_CACHE = new Map<string, DecodedTransportTile>()
+
+export function clearSharedTileMemoryCache(): void {
+  SHARED_MEMORY_CACHE.clear()
+}
 
 interface TileTemplateState {
   template: string

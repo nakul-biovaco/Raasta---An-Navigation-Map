@@ -287,6 +287,22 @@ function decodeFeature(
     }
   }
 
+  const cls = properties.class
+  if (
+    typeof cls === 'string' &&
+    (cls === 'rail' ||
+      cls === 'ferry' ||
+      cls === 'transit' ||
+      cls === 'steps' ||
+      cls === 'bridleway' ||
+      cls === 'raceway' ||
+      cls === 'busway' ||
+      cls === 'corridor' ||
+      cls === 'via_ferrata')
+  ) {
+    return null
+  }
+
   const lines = decodeLineGeometry(geomSlice)
   if (lines.length === 0) {
     return null

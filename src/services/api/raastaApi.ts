@@ -12,7 +12,12 @@ import type {
   RoutingProviderStatus,
   VehicleProfile,
 } from '@raasta/shared-types'
-import { BackendApiError, requestBackendApi } from './apiClient'
+import {
+  BackendApiError,
+  getApiBaseUrl,
+  isLocalDevelopmentHost,
+  requestBackendApi,
+} from './apiClient'
 
 export interface RoutingProviderOverviewResponse {
   primaryProvider: string
@@ -121,7 +126,9 @@ export function formatRoutingErrorMessage(error: unknown): string {
     case 'REQUEST_TIMEOUT':
       return 'Route calculation timed out while contacting the routing service. Please try again.'
     case 'BACKEND_UNREACHABLE':
-      return 'Cannot reach the RaastaAI backend server. Start apps/api on port 4000 and retry.'
+      return isLocalDevelopmentHost()
+        ? 'Cannot reach the RaastaAI backend server locally. Start apps/api on port 4000 and retry.'
+        : `Cannot reach the RaastaAI routing backend (${getApiBaseUrl()}). Deploy apps/api and set VITE_API_BASE_URL on your frontend host, or deploy full-stack using render.yaml / Dockerfile.`
     case 'ROUTING_PROVIDER_AUTH_ERROR':
       return 'Backend routing credentials were rejected by the provider. Verify server configuration.'
     case 'ROUTING_PROVIDER_UNAVAILABLE':

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: raasta-ai-india
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build && npm --prefix apps/api ci && npm --prefix apps/api run build
+    startCommand: node apps/api/dist/apps/api/src/main.js
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_VERSION
+        value: 0.6.0
+      - key: ROUTING_PRIMARY_PROVIDER
+        value: raasta-engine
+      - key: FRONTEND_ORIGIN
+        value: '*'
+      - key: VITE_MAPTILER_API_KEY
+        sync: false
+      - key: TOMTOM_API_KEY
+        sync: false

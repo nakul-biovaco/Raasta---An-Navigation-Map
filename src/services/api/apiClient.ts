@@ -4,13 +4,23 @@ import type {
   ApiResponseMeta,
 } from '@raasta/shared-types'
 
-const DEFAULT_API_BASE_URL = 'http://localhost:4000/api/v1'
+const LOCAL_DEFAULT_API_URL = 'http://localhost:4000/api/v1'
 const DEFAULT_REQUEST_TIMEOUT_MS = 25000
+
+export function isLocalDevelopmentHost(): boolean {
+  if (typeof window === 'undefined') return true
+  return /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+}
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim()
-  const base = configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL
-  return base.replace(/\/+$/, '')
+  if (configured && configured.length > 0) {
+    return configured.replace(/\/+$/, '')
+  }
+  if (!isLocalDevelopmentHost() && typeof window !== 'undefined') {
+    return `${window.location.origin}/api/v1`
+  }
+  return LOCAL_DEFAULT_API_URL
 }
 
 export class BackendApiError extends Error {

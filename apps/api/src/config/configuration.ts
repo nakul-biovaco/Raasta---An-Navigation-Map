@@ -59,7 +59,7 @@ export function loadConfiguration(): AppConfiguration {
 
   return {
     nodeEnv: process.env.NODE_ENV ?? 'development',
-    port: Number(process.env.API_PORT ?? 4000),
+    port: Number(process.env.PORT ?? process.env.API_PORT ?? 4000),
     version: process.env.APP_VERSION ?? '0.6.0',
     frontendOrigins,
     database: {

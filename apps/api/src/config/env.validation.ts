@@ -20,6 +20,13 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   @Max(65535)
+  PORT?: number
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(65535)
   API_PORT: number = 4000
 
   @IsOptional()
@@ -135,13 +142,17 @@ export function validateEnvironment(
     )
   }
 
+  // Require explicit DB password in production ONLY if an external database host is configured.
+  const hasExternalDatabase =
+    Boolean(validated.DATABASE_HOST) && validated.DATABASE_HOST !== 'localhost'
   if (
     validated.NODE_ENV === 'production' &&
+    hasExternalDatabase &&
     (!validated.DATABASE_PASSWORD ||
       validated.DATABASE_PASSWORD === 'change_me_local_postgres_password')
   ) {
     throw new Error(
-      'Environment validation failed: DATABASE_PASSWORD must be explicitly configured in production.',
+      'Environment validation failed: DATABASE_PASSWORD must be explicitly configured when DATABASE_HOST is set in production.',
     )
   }
 

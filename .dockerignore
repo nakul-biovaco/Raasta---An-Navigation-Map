@@ -1,0 +1,11 @@
+node_modules
+apps/api/node_modules
+dist
+apps/api/dist
+.cache
+apps/api/.cache
+.env
+.env.local
+apps/api/.env
+.git
+.DS_Store

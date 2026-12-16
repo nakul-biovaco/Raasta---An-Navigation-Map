@@ -3483,12 +3483,12 @@
 
 .raasta-speedometer-hud {
   position: absolute;
-  top: 66px;
+  top: 68px;
   right: 16px;
   left: auto;
   bottom: auto;
   z-index: 23;
-  width: 252px;
+  width: 264px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -5105,13 +5105,15 @@
 }
 
 .raasta-live-traffic-warn {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 10.5px;
   font-weight: 700;
   color: #b45309;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.28;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 119, 6, 0.22);
 }
 
 .raasta-poi-quickbar {
@@ -5757,3 +5759,85 @@
     width: auto;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Live NPC Queue & Overtaking Analysis HUD                            */
+/* ------------------------------------------------------------------ */
+
+.raasta-queue-pill {
+  margin-top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  background: rgba(15, 23, 42, 0.08);
+  color: #142a24;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+.raasta-queue-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #176b55;
+}
+
+.raasta-queue-pill.is-overtaking,
+.raasta-queue-pill.is-can_overtake {
+  background: rgba(14, 165, 233, 0.12);
+  color: #075985;
+  border-color: rgba(14, 165, 233, 0.34);
+}
+.raasta-queue-pill.is-overtaking .raasta-queue-dot,
+.raasta-queue-pill.is-can_overtake .raasta-queue-dot {
+  background: #0284c7;
+}
+
+.raasta-queue-pill.is-queue_slow,
+.raasta-queue-pill.is-hold_lane {
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+.raasta-queue-pill.is-queue_slow .raasta-queue-dot,
+.raasta-queue-pill.is-hold_lane .raasta-queue-dot {
+  background: #d97706;
+}
+
+.raasta-queue-pill.is-stopped_in_traffic {
+  background: rgba(220, 38, 38, 0.12);
+  color: #991b1b;
+  border-color: rgba(220, 38, 38, 0.36);
+}
+.raasta-queue-pill.is-stopped_in_traffic .raasta-queue-dot {
+  background: #dc2626;
+}
+
+.raasta-live-traffic-warn.is-overtaking,
+.raasta-live-traffic-warn.is-can_overtake {
+  background: rgba(14, 165, 233, 0.12);
+  color: #075985;
+  border-color: rgba(14, 165, 233, 0.32);
+}
+
+.raasta-live-traffic-warn.is-queue_slow,
+.raasta-live-traffic-warn.is-hold_lane {
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.32);
+}
+
+.raasta-live-traffic-warn.is-stopped_in_traffic {
+  background: rgba(220, 38, 38, 0.12);
+  color: #991b1b;
+  border-color: rgba(220, 38, 38, 0.34);
+}
+

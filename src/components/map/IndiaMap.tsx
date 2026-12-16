@@ -394,13 +394,6 @@ export function IndiaMap({
         onSelectFlyover={onInspectFlyover}
       />
 
-      <Vehicle3DLayer
-        mapRef={mapRef}
-        isStyleReady={isStyleReady}
-        styleRevision={styleRevision}
-        poseRef={playback.poseRef}
-      />
-
       <TrafficCorridorLayer
         mapRef={mapRef}
         isStyleReady={isStyleReady}
@@ -418,6 +411,14 @@ export function IndiaMap({
         pois={corridorIntel.poiResult?.items ?? []}
         selectedPoiId={corridorIntel.selectedPoiId}
         onSelectPoi={corridorIntel.selectPoi}
+      />
+
+      <Vehicle3DLayer
+        mapRef={mapRef}
+        isStyleReady={isStyleReady}
+        styleRevision={styleRevision}
+        poseRef={playback.poseRef}
+        npcPosesRef={playback.npcPosesRef}
       />
 
       {!isNavigatingLive &&
@@ -585,6 +586,7 @@ export function IndiaMap({
           accuracyMeters={playback.gpsAccuracyMeters}
           snapSource={playback.gpsSnapSource}
           traffic={corridorIntel.traffic}
+          queueAnalysis={playback.trafficQueueAnalysis}
           onToggleFollow={playback.toggleFollowVehicle}
           onRecenter={playback.recenterVehicle}
           onToggleAutoRotate={playback.toggleAutoRotateMap}
@@ -611,6 +613,7 @@ export function IndiaMap({
           accuracyMeters={playback.gpsAccuracyMeters}
           snapSource={playback.gpsSnapSource}
           traffic={corridorIntel.traffic}
+          queueAnalysis={playback.trafficQueueAnalysis}
           activePoiCategory={corridorIntel.activePoiCategory}
           onFindPoi={(cat) => {
             if (corridorIntel.activePoiCategory === cat) {

@@ -188,6 +188,10 @@ export function App() {
     [corridorIntel, gpsPosition, origin, playback, routeCalc, viewState.lat, viewState.lng],
   )
 
+  useEffect(() => {
+    playback.syncTrafficTelemetry(corridorIntel.traffic)
+  }, [corridorIntel.traffic, playback])
+
   const timeline = useTripTimeline({
     navigationMode: playback.navigationMode,
     isPlayingPreview: playback.isPlaying,

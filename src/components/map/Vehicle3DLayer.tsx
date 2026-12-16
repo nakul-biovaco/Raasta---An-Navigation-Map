@@ -9,10 +9,21 @@ import type {
 import type { SupportedRouteVehicle } from '../../hooks/useRouteCalculation'
 import { getVehicleMeshData } from '../../utils/vehicle3DMesh'
 
-const VEHICLE_3D_LAYER_ID = 'raasta-3d-vehicle-layer'
+export const VEHICLE_3D_LAYER_ID = 'raasta-3d-vehicle-layer'
 const FLOATS_PER_VERTEX = 14
 const BYTES_PER_FLOAT = 4
 const STRIDE_BYTES = FLOATS_PER_VERTEX * BYTES_PER_FLOAT
+
+const LANE_AND_RIBBON_LAYER_PREFIXES = [
+  'raasta-alt-routes',
+  'raasta-active-route',
+  'raasta-access-connectors',
+  'raasta-traffic-',
+  'raasta-flyover-deck',
+  'raasta-flyover-slip',
+  'raasta-flyover-avoid',
+  'raasta-timeline-',
+]
 
 export interface VehiclePose {
   visible: boolean
@@ -26,6 +37,8 @@ export interface VehiclePose {
   sizeScale: number
   vehicleType: SupportedRouteVehicle
   isMoving: boolean
+  /** Optional RGB body paint tint [0..1, 0..1, 0..1] for diverse NPC vehicles */
+  tintRgb?: [number, number, number]
 }
 
 interface Vehicle3DLayerProps {
@@ -33,6 +46,7 @@ interface Vehicle3DLayerProps {
   isStyleReady: boolean
   styleRevision: number
   poseRef: RefObject<VehiclePose>
+  npcPosesRef?: RefObject<VehiclePose[]>
 }
 
 interface CompiledGpuMesh {
@@ -58,6 +72,8 @@ uniform float u_sinRoll;
 uniform float u_cosPitch;
 uniform float u_sinPitch;
 uniform float u_wheelAngleRad;
+uniform vec3 u_tintColor;
+uniform float u_useTint;
 
 out vec3 v_worldNormal;
 out vec4 v_color;
@@ -69,7 +85,6 @@ void main() {
   vec3 pos = a_pos;
   vec3 nrm = a_normal;
 
-  // Spin alloy spokes, lug pattern & tread ribs physically around wheel axle (Y-Z plane)
   if (a_matFlag > 5.5) {
     float cw = cos(u_wheelAngleRad);
     float sw = sin(u_wheelAngleRad);
@@ -84,7 +99,6 @@ void main() {
     nrm.z = nzRot;
   }
 
-  // Apply longitudinal brake-dive / acceleration-squat pitch (except flat ground shadows)
   if (a_matFlag < 2.5 || a_matFlag > 3.5) {
     float pyPitch = pos.y * u_cosPitch - pos.z * u_sinPitch;
     float pzPitch = pos.y * u_sinPitch + pos.z * u_cosPitch;
@@ -99,13 +113,19 @@ void main() {
 
   gl_Position = u_mvpMatrix * vec4(pos, 1.0);
 
-  // Transform normal by roll then geographic heading into ENU world frame
   float rx = nrm.x * u_cosRoll + nrm.z * u_sinRoll;
   float rz = -nrm.x * u_sinRoll + nrm.z * u_cosRoll;
   float nx = rx * u_cosHeading + nrm.y * u_sinHeading;
   float ny = -rx * u_sinHeading + nrm.y * u_cosHeading;
   v_worldNormal = normalize(vec3(nx, ny, rz));
-  v_color = a_color;
+
+  vec3 baseRgb = a_color.rgb;
+  // Tint primary coachwork paint on ambient NPC traffic without altering glass/chrome/lights
+  if (u_useTint > 0.5 && a_matFlag < 0.5 && a_color.g > 0.25 && a_color.b < 0.72) {
+    baseRgb = u_tintColor;
+  }
+
+  v_color = vec4(baseRgb, a_color.a);
   v_emissive = a_emissive;
   v_matFlag = a_matFlag;
   v_localZ = pos.z;
@@ -127,7 +147,6 @@ uniform float u_brakeGlow;
 out vec4 outColor;
 
 void main() {
-  // Ground contact & cast shadows (MAT_SHADOW == 3): zero specular, pure soft road darkening
   if (v_matFlag > 2.5 && v_matFlag < 3.5) {
     outColor = v_color;
     return;
@@ -147,29 +166,24 @@ void main() {
   float ndotv = clamp(abs(dot(n, viewVec)), 0.0, 1.0);
   float fresnel = pow(1.0 - ndotv, 3.2);
 
-  // Material-specific BRDF parameters
   float specPower = 30.0;
   float specGain = 0.26;
   float clearcoatGain = 0.16;
 
   if (v_matFlag > 0.5 && v_matFlag < 1.5) {
-    // Automotive tinted glass: sharp sky reflection mirror sheen
     specPower = 64.0;
     specGain = 0.55;
     clearcoatGain = 0.42;
   } else if (v_matFlag > 1.5 && v_matFlag < 2.5) {
-    // Matte rubber cladding / dark chassis
     specPower = 12.0;
     specGain = 0.05;
     clearcoatGain = 0.02;
   } else if (v_matFlag > 3.5 && v_matFlag < 4.5) {
-    // LED brake / tail lamp cluster
     float brakeBoost = 0.65 + u_brakeGlow * 0.95;
-    vec3 brakeRgb = clamp(v_color.rgb * (0.85 + brakeBoost) + vec3(0.32 * u_brakeGlow, 0.02, 0.02), 0.0, 1.0);
+    vec3 brakeRgb = clamp(v_color.rgb * (0.85 + brakeBoost) + vec3(0.35 * u_brakeGlow, 0.02, 0.02), 0.0, 1.0);
     outColor = vec4(brakeRgb, v_color.a);
     return;
   } else if (v_matFlag > 4.5 && v_matFlag < 5.5) {
-    // Headlights / amber beacons / soft forward road beam cone
     vec3 glowRgb = clamp(v_color.rgb * (0.9 + v_emissive * 0.65), 0.0, 1.0);
     outColor = vec4(glowRgb, v_color.a);
     return;
@@ -206,10 +220,6 @@ function compileShader(
   return shader
 }
 
-/**
- * Multiplies MapLibre Float64 projection matrix by rolled & headed Float64 local model
- * matrix into a reusable Float32Array(16) — zero per-frame allocations + zero zoom jitter.
- */
 function writeDoublePrecisionMvp(
   out: Float32Array,
   projMat: ArrayLike<number>,
@@ -247,11 +257,6 @@ function writeDoublePrecisionMvp(
   }
 }
 
-/**
- * Scales the 3D vehicle proportionally across the entire zoom span:
- * bold legibility on regional highway overviews (z10..16), tapering smoothly toward
- * authentic real-world lane proportions (1.05x) when zoomed close up (z18..21.5).
- */
 function computeAdaptiveScaleMultiplier(
   zoom: number,
   userScaleMultiplier: number,
@@ -264,11 +269,49 @@ function computeAdaptiveScaleMultiplier(
   return zoomBase * clampedScale
 }
 
+/** Ensures our 3D vehicles always render strictly above all route, traffic & flyover lane ribbons. */
+function ensureVehicleLayerAboveLanes(map: MapLibreMap): void {
+  try {
+    const layers = map.getStyle()?.layers
+    if (!layers || !map.getLayer(VEHICLE_3D_LAYER_ID)) return
+
+    let vehIdx = -1
+    let maxLaneIdx = -1
+    for (let i = 0; i < layers.length; i += 1) {
+      const id = layers[i]!.id
+      if (id === VEHICLE_3D_LAYER_ID) vehIdx = i
+      if (LANE_AND_RIBBON_LAYER_PREFIXES.some((p) => id.startsWith(p))) {
+        maxLaneIdx = i
+      }
+    }
+
+    if (vehIdx !== -1 && maxLaneIdx > vehIdx) {
+      // Find first POI/flyover text symbol pin layer after lane ribbons so pins float gracefully over cars,
+      // or place at the top if none sit above lanes.
+      let beforePinId: string | undefined
+      for (let i = maxLaneIdx + 1; i < layers.length; i += 1) {
+        const lid = layers[i]!.id
+        if (
+          lid.startsWith('raasta-flyover-pin') ||
+          lid.startsWith('raasta-roadside-poi')
+        ) {
+          beforePinId = lid
+          break
+        }
+      }
+      map.moveLayer(VEHICLE_3D_LAYER_ID, beforePinId)
+    }
+  } catch {
+    // Ignore transient style swaps
+  }
+}
+
 export function Vehicle3DLayer({
   mapRef,
   isStyleReady,
   styleRevision,
   poseRef,
+  npcPosesRef,
 }: Vehicle3DLayerProps) {
   useEffect(() => {
     const map = mapRef.current
@@ -280,7 +323,8 @@ export function Vehicle3DLayer({
     let vao: WebGLVertexArrayObject | null = null
     const gpuMeshes = new Map<SupportedRouteVehicle, CompiledGpuMesh>()
     const mvpScratch = new Float32Array(16)
-    let wheelAngleRad = 0
+    let heroWheelAngleRad = 0
+    let npcWheelAngleRad = 0
     let lastFrameTimeMs = performance.now()
 
     let aPosLoc = -1
@@ -298,6 +342,8 @@ export function Vehicle3DLayer({
     let uCosPitchLoc: WebGLUniformLocation | null = null
     let uSinPitchLoc: WebGLUniformLocation | null = null
     let uWheelAngleLoc: WebGLUniformLocation | null = null
+    let uTintColorLoc: WebGLUniformLocation | null = null
+    let uUseTintLoc: WebGLUniformLocation | null = null
     let uViewDirLoc: WebGLUniformLocation | null = null
     let uBrakeGlowLoc: WebGLUniformLocation | null = null
 
@@ -313,6 +359,111 @@ export function Vehicle3DLayer({
       const entry = { buffer, vertexCount: meshData.vertexCount }
       gpuMeshes.set(kind, entry)
       return entry
+    }
+
+    const bindMeshAttributes = (gl2: WebGL2RenderingContext, mesh: CompiledGpuMesh) => {
+      gl2.bindBuffer(gl2.ARRAY_BUFFER, mesh.buffer)
+      gl2.enableVertexAttribArray(aPosLoc)
+      gl2.vertexAttribPointer(aPosLoc, 3, gl2.FLOAT, false, STRIDE_BYTES, 0)
+      gl2.enableVertexAttribArray(aNormalLoc)
+      gl2.vertexAttribPointer(aNormalLoc, 3, gl2.FLOAT, false, STRIDE_BYTES, 3 * BYTES_PER_FLOAT)
+      gl2.enableVertexAttribArray(aColorLoc)
+      gl2.vertexAttribPointer(aColorLoc, 4, gl2.FLOAT, false, STRIDE_BYTES, 6 * BYTES_PER_FLOAT)
+      gl2.enableVertexAttribArray(aEmissiveLoc)
+      gl2.vertexAttribPointer(aEmissiveLoc, 1, gl2.FLOAT, false, STRIDE_BYTES, 10 * BYTES_PER_FLOAT)
+      if (aMatFlagLoc >= 0) {
+        gl2.enableVertexAttribArray(aMatFlagLoc)
+        gl2.vertexAttribPointer(aMatFlagLoc, 1, gl2.FLOAT, false, STRIDE_BYTES, 11 * BYTES_PER_FLOAT)
+      }
+      if (aAxleYZLoc >= 0) {
+        gl2.enableVertexAttribArray(aAxleYZLoc)
+        gl2.vertexAttribPointer(aAxleYZLoc, 2, gl2.FLOAT, false, STRIDE_BYTES, 12 * BYTES_PER_FLOAT)
+      }
+    }
+
+    const drawSingleVehicle = (
+      gl2: WebGL2RenderingContext,
+      options: CustomRenderMethodInput,
+      pose: VehiclePose,
+      zoom: number,
+      nowMs: number,
+      wheelRad: number,
+    ) => {
+      const mesh =
+        gpuMeshes.get(pose.vehicleType) ?? uploadVehicleMesh(gl2, pose.vehicleType)
+      if (!mesh) return
+
+      const terrainAlt =
+        typeof map.queryTerrainElevation === 'function'
+          ? (map.queryTerrainElevation([pose.longitude, pose.latitude]) ?? 0)
+          : 0
+
+      const merc = MercatorCoordinate.fromLngLat(
+        [pose.longitude, pose.latitude],
+        terrainAlt,
+      )
+
+      const scale =
+        merc.meterInMercatorCoordinateUnits() *
+        computeAdaptiveScaleMultiplier(zoom, pose.sizeScale)
+
+      const speedNorm = Math.min(1, pose.speedKmh / 65)
+      const bounceMeters = pose.isMoving
+        ? (0.014 + speedNorm * 0.02) * Math.sin(nowMs * 0.015 + pose.longitude * 50)
+        : 0
+      // Lift cleanly (+0.07m scaled) above flat asphalt lane/traffic ribbons
+      const mz = merc.z + (0.07 + bounceMeters) * merc.meterInMercatorCoordinateUnits()
+
+      const hRad = (pose.bearingDeg * Math.PI) / 180
+      const cosH = Math.cos(hRad)
+      const sinH = Math.sin(hRad)
+
+      const rRad = (pose.rollDeg * Math.PI) / 180
+      const cosRoll = Math.cos(rRad)
+      const sinRoll = Math.sin(rRad)
+
+      const pRad = ((pose.pitchDeg ?? 0) * Math.PI) / 180
+      const cosPitch = Math.cos(pRad)
+      const sinPitch = Math.sin(pRad)
+
+      writeDoublePrecisionMvp(
+        mvpScratch,
+        options.defaultProjectionData.mainMatrix,
+        merc.x,
+        merc.y,
+        mz,
+        scale,
+        cosH,
+        sinH,
+        cosRoll,
+        sinRoll,
+      )
+
+      bindMeshAttributes(gl2, mesh)
+
+      gl2.uniformMatrix4fv(uMvpLoc, false, mvpScratch)
+      gl2.uniform1f(uCosLoc, cosH)
+      gl2.uniform1f(uSinLoc, sinH)
+      gl2.uniform1f(uCosRollLoc, cosRoll)
+      gl2.uniform1f(uSinRollLoc, sinRoll)
+      if (uCosPitchLoc) gl2.uniform1f(uCosPitchLoc, cosPitch)
+      if (uSinPitchLoc) gl2.uniform1f(uSinPitchLoc, sinPitch)
+      if (uWheelAngleLoc) gl2.uniform1f(uWheelAngleLoc, wheelRad)
+      if (uBrakeGlowLoc) {
+        const fallbackBrake = !pose.isMoving || pose.speedKmh < 2 ? 0.85 : 0.08
+        gl2.uniform1f(uBrakeGlowLoc, pose.brakeIntensity ?? fallbackBrake)
+      }
+      if (uUseTintLoc && uTintColorLoc) {
+        if (pose.tintRgb) {
+          gl2.uniform1f(uUseTintLoc, 1.0)
+          gl2.uniform3f(uTintColorLoc, pose.tintRgb[0], pose.tintRgb[1], pose.tintRgb[2])
+        } else {
+          gl2.uniform1f(uUseTintLoc, 0.0)
+          gl2.uniform3f(uTintColorLoc, 1.0, 1.0, 1.0)
+        }
+      }
+
+      gl2.drawArrays(gl2.TRIANGLES, 0, mesh.vertexCount)
     }
 
     const customLayer: CustomLayerInterface = {
@@ -358,122 +509,44 @@ export function Vehicle3DLayer({
         uCosPitchLoc = gl2.getUniformLocation(program, 'u_cosPitch')
         uSinPitchLoc = gl2.getUniformLocation(program, 'u_sinPitch')
         uWheelAngleLoc = gl2.getUniformLocation(program, 'u_wheelAngleRad')
+        uTintColorLoc = gl2.getUniformLocation(program, 'u_tintColor')
+        uUseTintLoc = gl2.getUniformLocation(program, 'u_useTint')
         uViewDirLoc = gl2.getUniformLocation(program, 'u_viewDir')
         uBrakeGlowLoc = gl2.getUniformLocation(program, 'u_brakeGlow')
 
         vao = gl2.createVertexArray()
-        for (const kind of [
-          'car',
-          'motorcycle',
-          'bicycle',
-          'truck',
-        ] as const) {
+        for (const kind of ['car', 'motorcycle', 'bicycle', 'truck'] as const) {
           uploadVehicleMesh(gl2, kind)
         }
       },
 
       render(gl, options: CustomRenderMethodInput) {
-        const pose = poseRef.current
-        if (!pose || !pose.visible || !program || !uMvpLoc) {
+        const heroPose = poseRef.current
+        const npcPoses = npcPosesRef?.current ?? []
+        const hasVisibleNpc = npcPoses.some((p) => p.visible)
+        if ((!heroPose || !heroPose.visible) && !hasVisibleNpc) {
           return
         }
+        if (!program || !uMvpLoc) return
 
         const nowMs = performance.now()
         const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameTimeMs) / 1000))
         lastFrameTimeMs = nowMs
 
-        if (pose.isMoving && pose.speedKmh > 0.4) {
-          const speedMps = pose.speedKmh / 3.6
-          const wheelR = pose.vehicleType === 'truck' ? 0.48 : 0.36
-          wheelAngleRad = (wheelAngleRad + (speedMps / wheelR) * dtSec * 0.55) % (Math.PI * 200)
+        if (heroPose?.visible && heroPose.isMoving && heroPose.speedKmh > 0.4) {
+          const speedMps = heroPose.speedKmh / 3.6
+          const wheelR = heroPose.vehicleType === 'truck' ? 0.48 : 0.36
+          heroWheelAngleRad =
+            (heroWheelAngleRad + (speedMps / wheelR) * dtSec * 0.55) % (Math.PI * 200)
+        }
+        if (hasVisibleNpc) {
+          npcWheelAngleRad = (npcWheelAngleRad + 12 * dtSec) % (Math.PI * 200)
         }
 
         const gl2 = gl as WebGL2RenderingContext
-        const mesh =
-          gpuMeshes.get(pose.vehicleType) ?? uploadVehicleMesh(gl2, pose.vehicleType)
-        if (!mesh) return
-
-        const terrainAlt =
-          typeof map.queryTerrainElevation === 'function'
-            ? (map.queryTerrainElevation([pose.longitude, pose.latitude]) ?? 0)
-            : 0
-
-        const merc = MercatorCoordinate.fromLngLat(
-          [pose.longitude, pose.latitude],
-          terrainAlt,
-        )
-
-        const zoom = map.getZoom()
-        const scale =
-          merc.meterInMercatorCoordinateUnits() *
-          computeAdaptiveScaleMultiplier(zoom, pose.sizeScale)
-
-        // Subtle asphalt suspension compliance proportional to speed
-        const speedNorm = Math.min(1, pose.speedKmh / 65)
-        const bounceMeters = pose.isMoving
-          ? (0.016 + speedNorm * 0.022) * Math.sin(nowMs * 0.015)
-          : 0
-        const mz = merc.z + bounceMeters * merc.meterInMercatorCoordinateUnits()
-
-        const hRad = (pose.bearingDeg * Math.PI) / 180
-        const cosH = Math.cos(hRad)
-        const sinH = Math.sin(hRad)
-
-        const rRad = (pose.rollDeg * Math.PI) / 180
-        const cosRoll = Math.cos(rRad)
-        const sinRoll = Math.sin(rRad)
-
-        const pRad = ((pose.pitchDeg ?? 0) * Math.PI) / 180
-        const cosPitch = Math.cos(pRad)
-        const sinPitch = Math.sin(pRad)
-
-        writeDoublePrecisionMvp(
-          mvpScratch,
-          options.defaultProjectionData.mainMatrix,
-          merc.x,
-          merc.y,
-          mz,
-          scale,
-          cosH,
-          sinH,
-          cosRoll,
-          sinRoll,
-        )
-
         gl2.useProgram(program)
         if (vao) {
           gl2.bindVertexArray(vao)
-        }
-        gl2.bindBuffer(gl2.ARRAY_BUFFER, mesh.buffer)
-
-        gl2.enableVertexAttribArray(aPosLoc)
-        gl2.vertexAttribPointer(aPosLoc, 3, gl2.FLOAT, false, STRIDE_BYTES, 0)
-        gl2.enableVertexAttribArray(aNormalLoc)
-        gl2.vertexAttribPointer(aNormalLoc, 3, gl2.FLOAT, false, STRIDE_BYTES, 3 * BYTES_PER_FLOAT)
-        gl2.enableVertexAttribArray(aColorLoc)
-        gl2.vertexAttribPointer(aColorLoc, 4, gl2.FLOAT, false, STRIDE_BYTES, 6 * BYTES_PER_FLOAT)
-        gl2.enableVertexAttribArray(aEmissiveLoc)
-        gl2.vertexAttribPointer(aEmissiveLoc, 1, gl2.FLOAT, false, STRIDE_BYTES, 10 * BYTES_PER_FLOAT)
-        if (aMatFlagLoc >= 0) {
-          gl2.enableVertexAttribArray(aMatFlagLoc)
-          gl2.vertexAttribPointer(aMatFlagLoc, 1, gl2.FLOAT, false, STRIDE_BYTES, 11 * BYTES_PER_FLOAT)
-        }
-        if (aAxleYZLoc >= 0) {
-          gl2.enableVertexAttribArray(aAxleYZLoc)
-          gl2.vertexAttribPointer(aAxleYZLoc, 2, gl2.FLOAT, false, STRIDE_BYTES, 12 * BYTES_PER_FLOAT)
-        }
-
-        gl2.uniformMatrix4fv(uMvpLoc, false, mvpScratch)
-        gl2.uniform1f(uCosLoc, cosH)
-        gl2.uniform1f(uSinLoc, sinH)
-        gl2.uniform1f(uCosRollLoc, cosRoll)
-        gl2.uniform1f(uSinRollLoc, sinRoll)
-        if (uCosPitchLoc) gl2.uniform1f(uCosPitchLoc, cosPitch)
-        if (uSinPitchLoc) gl2.uniform1f(uSinPitchLoc, sinPitch)
-        if (uWheelAngleLoc) gl2.uniform1f(uWheelAngleLoc, wheelAngleRad)
-        if (uBrakeGlowLoc) {
-          const fallbackBrake = !pose.isMoving ? 0.65 : 0.08
-          gl2.uniform1f(uBrakeGlowLoc, pose.brakeIntensity ?? fallbackBrake)
         }
 
         if (uViewDirLoc) {
@@ -499,14 +572,33 @@ export function Vehicle3DLayer({
           gl2.ONE_MINUS_SRC_ALPHA,
         )
 
-        gl2.drawArrays(gl2.TRIANGLES, 0, mesh.vertexCount)
+        const zoom = map.getZoom()
+
+        // 1. Render ambient NPC traffic vehicles on the corridor
+        for (let i = 0; i < npcPoses.length; i += 1) {
+          const npc = npcPoses[i]!
+          if (!npc.visible) continue
+          drawSingleVehicle(
+            gl2,
+            options,
+            npc,
+            zoom,
+            nowMs,
+            npc.isMoving && npc.speedKmh > 0.4 ? npcWheelAngleRad : 0,
+          )
+        }
+
+        // 2. Render Hero vehicle prominently on top
+        if (heroPose && heroPose.visible) {
+          drawSingleVehicle(gl2, options, heroPose, zoom, nowMs, heroWheelAngleRad)
+        }
 
         if (vao) {
           gl2.bindVertexArray(null)
         }
         gl2.bindBuffer(gl2.ARRAY_BUFFER, null)
 
-        if (pose.isMoving) {
+        if (heroPose?.isMoving || hasVisibleNpc) {
           map.triggerRepaint()
         }
       },
@@ -528,17 +620,27 @@ export function Vehicle3DLayer({
       },
     }
 
+    const syncOrder = () => {
+      ensureVehicleLayerAboveLanes(map)
+    }
+
     try {
       if (map.getLayer(VEHICLE_3D_LAYER_ID)) {
         map.removeLayer(VEHICLE_3D_LAYER_ID)
       }
       map.addLayer(customLayer)
+      ensureVehicleLayerAboveLanes(map)
       map.triggerRepaint()
     } catch {
       // Ignore transient style teardown errors
     }
 
+    map.on('styledata', syncOrder)
+    map.on('idle', syncOrder)
+
     return () => {
+      map.off('styledata', syncOrder)
+      map.off('idle', syncOrder)
       try {
         if (map.getStyle() && map.getLayer(VEHICLE_3D_LAYER_ID)) {
           map.removeLayer(VEHICLE_3D_LAYER_ID)
@@ -547,7 +649,7 @@ export function Vehicle3DLayer({
         // Map already destroyed
       }
     }
-  }, [isStyleReady, mapRef, poseRef, styleRevision])
+  }, [isStyleReady, mapRef, npcPosesRef, poseRef, styleRevision])
 
   return null
 }

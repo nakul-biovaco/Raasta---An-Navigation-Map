@@ -1,4 +1,5 @@
 import type { CorridorTrafficResponse } from '@raasta/shared-types'
+import type { TrafficQueueAnalysis } from '../../utils/npcTrafficEngine'
 import type { SupportedRouteVehicle } from '../../hooks/useRouteCalculation'
 import type { VehicleSizePreset } from '../../hooks/useVehiclePlayback'
 import type { GpsSnapSource } from '../../types/location'
@@ -18,6 +19,7 @@ interface SpeedometerHudProps {
   accuracyMeters?: number | null
   snapSource?: GpsSnapSource | null
   traffic?: CorridorTrafficResponse | null
+  queueAnalysis?: TrafficQueueAnalysis | null
   onToggleFollow: () => void
   onRecenter: () => void
   onToggleAutoRotate: () => void
@@ -53,6 +55,7 @@ export function SpeedometerHud({
   accuracyMeters = null,
   snapSource = null,
   traffic = null,
+  queueAnalysis = null,
   onToggleFollow,
   onRecenter,
   onToggleAutoRotate,
@@ -116,6 +119,17 @@ export function SpeedometerHud({
           </div>
         </div>
       </div>
+
+      {queueAnalysis && queueAnalysis.status !== 'clear' && (
+        <div
+          className={`raasta-queue-pill is-${queueAnalysis.status}`}
+          role="status"
+          title={queueAnalysis.detail}
+        >
+          <span className="raasta-queue-dot" />
+          <span>{queueAnalysis.headline}</span>
+        </div>
+      )}
 
       <div className="raasta-speedo-controls">
         <button

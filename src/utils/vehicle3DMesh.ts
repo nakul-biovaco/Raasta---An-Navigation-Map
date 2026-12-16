@@ -509,6 +509,47 @@ class MeshBuilder {
     }
   }
 
+  /** Smooth multi-slice ellipsoid dome for helmets, shoulder armor & fuel tank contours. */
+  pushEllipsoid(
+    cx: number,
+    cy: number,
+    cz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    color: RgbaColor,
+    matFlag = MAT_PAINT,
+    emissive = 0,
+    stacks = 6,
+    slices = 14,
+  ): void {
+    for (let st = 0; st < stacks; st += 1) {
+      const phi0 = (st / stacks) * Math.PI - Math.PI * 0.5
+      const phi1 = ((st + 1) / stacks) * Math.PI - Math.PI * 0.5
+      const cPhi0 = Math.cos(phi0)
+      const sPhi0 = Math.sin(phi0)
+      const cPhi1 = Math.cos(phi1)
+      const sPhi1 = Math.sin(phi1)
+
+      for (let sl = 0; sl < slices; sl += 1) {
+        const th0 = (sl / slices) * Math.PI * 2
+        const th1 = ((sl + 1) / slices) * Math.PI * 2
+        const p00: Vec3 = [cx + rx * cPhi0 * Math.cos(th0), cy + ry * cPhi0 * Math.sin(th0), cz + rz * sPhi0]
+        const p10: Vec3 = [cx + rx * cPhi0 * Math.cos(th1), cy + ry * cPhi0 * Math.sin(th1), cz + rz * sPhi0]
+        const p11: Vec3 = [cx + rx * cPhi1 * Math.cos(th1), cy + ry * cPhi1 * Math.sin(th1), cz + rz * sPhi1]
+        const p01: Vec3 = [cx + rx * cPhi1 * Math.cos(th0), cy + ry * cPhi1 * Math.sin(th0), cz + rz * sPhi1]
+
+        if (st === 0) {
+          this.pushTri(p00, p11, p01, color, emissive, matFlag)
+        } else if (st === stacks - 1) {
+          this.pushTri(p00, p10, p01, color, emissive, matFlag)
+        } else {
+          this.pushQuad(p00, p10, p11, p01, color, emissive, matFlag)
+        }
+      }
+    }
+  }
+
   /** Soft tapered twin headlight road cone resting just above asphalt ahead of vehicle. */
   pushHeadlightBeams(spreadX: number, startY: number, lengthY: number): void {
     const beamNear: RgbaColor = [1.0, 0.96, 0.82, 0.24]
@@ -663,22 +704,52 @@ function buildMotorcycleMesh(): VehicleMeshData {
   m.pushBox(-0.46, -0.34, 0.4, 0.48, 1.12, 1.18, frameDark, 0, frameDark, MAT_MATTE)
   m.pushBox(0.34, 0.46, 0.4, 0.48, 1.12, 1.18, frameDark, 0, frameDark, MAT_MATTE)
 
-  // LED projector cowl + tinted aero windscreen + sculpted fuel tank + stepped seat + brake lamp
-  m.pushBox(-0.14, 0.14, 0.55, 0.78, 0.78, 0.99, tankColor)
-  m.pushBox(-0.11, 0.11, 0.73, 0.8, 0.82, 0.96, C_HEADLIGHT, 1.0, C_HEADLIGHT, MAT_LIGHT)
-  m.pushTaperedBox(-0.15, 0.15, 0.48, 0.64, 0.99, -0.1, 0.1, 0.34, 0.44, 1.25, C_GLASS, 0.04, C_GLASS, MAT_GLASS)
-  m.pushTaperedBox(-0.22, 0.22, -0.02, 0.46, 0.66, -0.15, 0.15, 0.04, 0.4, 0.96, tankColor)
-  m.pushTaperedBox(-0.17, 0.17, -0.82, -0.02, 0.62, -0.14, 0.14, -0.68, -0.05, 0.82, frameDark, 0, frameDark, MAT_MATTE)
-  m.pushBox(-0.1, 0.1, -0.94, -0.8, 0.74, 0.84, C_TAILLIGHT, 0.95, C_TAILLIGHT, MAT_BRAKE)
+  // Sculpted fairing cowl + LED projector headlamp + aero windscreen + contoured tank & seat
+  m.pushLoftedProfile(
+    [
+      { y: -0.94, zMin: 0.66, zMax: 0.85, xMinHalf: 0.08, xMaxHalf: 0.12, xMidHalf: 0.14 },
+      { y: -0.18, zMin: 0.62, zMax: 0.84, xMinHalf: 0.14, xMaxHalf: 0.17, xMidHalf: 0.19 },
+      { y: 0.22, zMin: 0.64, zMax: 0.99, xMinHalf: 0.17, xMaxHalf: 0.23, xMidHalf: 0.25 },
+      { y: 0.56, zMin: 0.68, zMax: 0.97, xMinHalf: 0.14, xMaxHalf: 0.16, xMidHalf: 0.19 },
+      { y: 0.8, zMin: 0.72, zMax: 0.94, xMinHalf: 0.09, xMaxHalf: 0.12, xMidHalf: 0.13 },
+    ],
+    tankColor,
+    tankColor,
+    MAT_PAINT,
+  )
+  m.pushBox(-0.11, 0.11, 0.74, 0.82, 0.8, 0.95, C_HEADLIGHT, 1.0, C_HEADLIGHT, MAT_LIGHT)
+  m.pushTaperedBox(-0.14, 0.14, 0.48, 0.65, 0.98, -0.09, 0.09, 0.34, 0.46, 1.24, C_GLASS, 0.04, C_GLASS, MAT_GLASS)
+  m.pushLoftedProfile(
+    [
+      { y: -0.84, zMin: 0.68, zMax: 0.86, xMinHalf: 0.1, xMaxHalf: 0.12 },
+      { y: -0.06, zMin: 0.64, zMax: 0.83, xMinHalf: 0.15, xMaxHalf: 0.16 },
+    ],
+    frameDark,
+    frameDark,
+    MAT_MATTE,
+  )
+  m.pushBox(-0.1, 0.1, -0.96, -0.84, 0.76, 0.85, C_TAILLIGHT, 0.96, C_TAILLIGHT, MAT_BRAKE)
 
-  // Full-gear rider: knees, armored torso, gauntlets & aero helmet + iridescent visor
-  m.pushStrut([-0.16, -0.26, 0.78], [-0.21, -0.02, 0.42], 0.078, [0.12, 0.16, 0.22, 1], 8, 0, MAT_MATTE)
-  m.pushStrut([0.16, -0.26, 0.78], [0.21, -0.02, 0.42], 0.078, [0.12, 0.16, 0.22, 1], 8, 0, MAT_MATTE)
-  m.pushTaperedBox(-0.23, 0.23, -0.38, -0.1, 0.78, -0.26, 0.26, -0.14, 0.16, 1.3, jacketColor, 0, tankColor)
-  m.pushStrut([-0.23, 0.06, 1.22], [-0.41, 0.42, 1.05], 0.056, jacketColor)
-  m.pushStrut([0.23, 0.06, 1.22], [0.41, 0.42, 1.05], 0.056, jacketColor)
-  m.pushTaperedBox(-0.14, 0.14, -0.08, 0.22, 1.3, -0.12, 0.12, -0.04, 0.17, 1.57, helmetColor)
-  m.pushBox(-0.12, 0.12, 0.14, 0.23, 1.37, 1.5, C_GLASS, 0.05, C_GLASS, MAT_GLASS)
+  // Full-gear rider: contoured knees, rounded armored jacket shoulders, gauntlets & smooth aero helmet
+  m.pushStrut([-0.16, -0.26, 0.78], [-0.21, -0.02, 0.42], 0.078, [0.12, 0.16, 0.22, 1], 10, 0, MAT_MATTE)
+  m.pushStrut([0.16, -0.26, 0.78], [0.21, -0.02, 0.42], 0.078, [0.12, 0.16, 0.22, 1], 10, 0, MAT_MATTE)
+  m.pushLoftedProfile(
+    [
+      { y: -0.38, zMin: 0.8, zMax: 1.06, xMinHalf: 0.17, xMaxHalf: 0.22, xMidHalf: 0.24 },
+      { y: -0.14, zMin: 0.82, zMax: 1.27, xMinHalf: 0.19, xMaxHalf: 0.24, xMidHalf: 0.27 },
+      { y: 0.12, zMin: 0.88, zMax: 1.29, xMinHalf: 0.17, xMaxHalf: 0.22, xMidHalf: 0.25 },
+    ],
+    jacketColor,
+    tankColor,
+    MAT_PAINT,
+  )
+  m.pushEllipsoid(-0.24, 0.0, 1.22, 0.09, 0.1, 0.09, tankColor, MAT_PAINT)
+  m.pushEllipsoid(0.24, 0.0, 1.22, 0.09, 0.1, 0.09, tankColor, MAT_PAINT)
+  m.pushStrut([-0.24, 0.06, 1.22], [-0.41, 0.42, 1.05], 0.056, jacketColor, 10)
+  m.pushStrut([0.24, 0.06, 1.22], [0.41, 0.42, 1.05], 0.056, jacketColor, 10)
+  // Smooth spherical/ellipsoid gloss full-face helmet + curved dark visor wrap
+  m.pushEllipsoid(0, 0.06, 1.44, 0.145, 0.175, 0.155, helmetColor, MAT_PAINT)
+  m.pushEllipsoid(0, 0.14, 1.44, 0.126, 0.115, 0.072, C_GLASS, MAT_GLASS, 0.04)
 
   return m.build()
 }
@@ -721,10 +792,18 @@ function buildBicycleMesh(): VehicleMeshData {
   m.pushBox(-0.08, 0.08, -0.31, -0.14, 0.9, 0.96, shortColor, 0, shortColor, MAT_MATTE)
   m.pushStrut([-0.1, -0.2, 0.96], [-0.12, -0.02, 0.41], 0.056, shortColor, 8, 0, MAT_MATTE)
   m.pushStrut([0.1, -0.2, 0.96], [0.12, -0.02, 0.25], 0.056, shortColor, 8, 0, MAT_MATTE)
-  m.pushTaperedBox(-0.18, 0.18, -0.3, -0.06, 0.96, -0.21, 0.21, -0.04, 0.26, 1.4, jerseyColor)
-  m.pushStrut([-0.18, 0.16, 1.34], [-0.32, 0.46, 1.02], 0.044, jerseyColor)
-  m.pushStrut([0.18, 0.16, 1.34], [0.32, 0.46, 1.02], 0.044, jerseyColor)
-  m.pushTaperedBox(-0.11, 0.11, 0.04, 0.3, 1.4, -0.09, 0.09, 0.08, 0.27, 1.61, helmetColor)
+  m.pushLoftedProfile(
+    [
+      { y: -0.3, zMin: 0.96, zMax: 1.15, xMinHalf: 0.15, xMaxHalf: 0.18, xMidHalf: 0.2 },
+      { y: 0.18, zMin: 1.04, zMax: 1.38, xMinHalf: 0.16, xMaxHalf: 0.2, xMidHalf: 0.22 },
+    ],
+    jerseyColor,
+    jerseyColor,
+    MAT_PAINT,
+  )
+  m.pushStrut([-0.18, 0.16, 1.34], [-0.32, 0.46, 1.02], 0.044, jerseyColor, 10)
+  m.pushStrut([0.18, 0.16, 1.34], [0.32, 0.46, 1.02], 0.044, jerseyColor, 10)
+  m.pushEllipsoid(0, 0.17, 1.51, 0.115, 0.145, 0.12, helmetColor, MAT_PAINT)
 
   return m.build()
 }

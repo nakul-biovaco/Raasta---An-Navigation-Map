@@ -14,6 +14,12 @@ import {
   computeTurnGuidanceAtDistance,
   projectPointOntoRoute,
 } from '../utils/turnNavigation'
+import type { CorridorTrafficResponse } from '@raasta/shared-types'
+import {
+  NpcTrafficSimulator,
+  offsetLatLngByBearing,
+  type TrafficQueueAnalysis,
+} from '../utils/npcTrafficEngine'
 import type { TurnGuidanceSnapshot } from '../utils/turnNavigation'
 import { vehicleAudioEngine } from '../services/vehicleAudioEngine'
 import {
@@ -42,6 +48,9 @@ export interface UseVehiclePlaybackOptions {
 
 export interface UseVehiclePlaybackResult {
   poseRef: RefObject<VehiclePose>
+  npcPosesRef: RefObject<VehiclePose[]>
+  trafficQueueAnalysis: TrafficQueueAnalysis | null
+  syncTrafficTelemetry: (traffic: CorridorTrafficResponse | null) => void
   navigationMode: NavigationMode
   turnGuidance: TurnGuidanceSnapshot | null
   isEngineSoundMuted: boolean
@@ -336,6 +345,7 @@ export function useVehiclePlayback({
   const smoothRollRef = useRef(0)
   const smoothPitchRef = useRef(0)
   const brakeGlowRef = useRef(0.1)
+  const queueThrottleRef = useRef(1)
   const lastPhysSpeedKmhRef = useRef(0)
   const easeUntilRef = useRef(0)
   const userZoomingUntilRef = useRef(0)
@@ -364,6 +374,34 @@ export function useVehiclePlayback({
     vehicleType,
     isMoving: false,
   })
+  const trafficRef = useRef<CorridorTrafficResponse | null>(null)
+  const npcPosesRef = useRef<VehiclePose[]>([])
+  const npcSimRef = useRef(new NpcTrafficSimulator())
+  const latestQueueAnalysisRef = useRef<TrafficQueueAnalysis | null>(null)
+  const [trafficQueueAnalysis, setTrafficQueueAnalysis] =
+    useState<TrafficQueueAnalysis | null>(null)
+  const heroRouteKeyRef = useRef<string>('none')
+  const heroLaneOffsetRef = useRef<number>(0)
+  const turnDistRef = useRef<{
+    turnM: number | null
+    flyoverM: number | null
+    routeAlongRatio: number
+  }>({
+    turnM: null,
+    flyoverM: null,
+    routeAlongRatio: 0,
+  })
+
+  const syncTrafficTelemetry = useCallback(
+    (nextTraffic: CorridorTrafficResponse | null) => {
+      trafficRef.current = nextTraffic
+    },
+    [],
+  )
+
+  useEffect(() => {
+    heroRouteKeyRef.current = activeRoute?.routeId ?? 'none'
+  }, [activeRoute])
 
   useEffect(() => {
     speedRef.current = speedMultiplier
@@ -583,6 +621,8 @@ export function useVehiclePlayback({
     let lastFramePaintMs = lastTimeMs - 40
     let lastHudSyncMs = lastTimeMs - 100
     let idleSettledFrames = 0
+    const npcSim = npcSimRef.current
+    const npcBuf = npcPosesRef.current
 
     const tickGps = (nowMs: number) => {
       const g = gpsVisualRef.current
@@ -684,6 +724,31 @@ export function useVehiclePlayback({
         isMoving: displayKmh > 1.2 || stepDist > 0.04,
       }
 
+      if (track && navModeRef.current === 'live_nav') {
+        const heroAlongM =
+          gpsPosition.routeAlongMeters ??
+          turnDistRef.current.routeAlongRatio * track.totalDistM
+        const npcRes = npcSim.step({
+          routeKey: heroRouteKeyRef.current,
+          track,
+          traffic: trafficRef.current,
+          heroAlongM,
+          heroSpeedKmh: displayKmh,
+          heroSizeScale: sizeScaleRef.current,
+          isMoving: displayKmh > 1.2 || stepDist > 0.04,
+          isLiveNav: true,
+          distanceToNextTurnM: turnDistRef.current.turnM ?? 9999,
+          distanceToFlyoverSplitM: turnDistRef.current.flyoverM,
+          dtSec,
+          nowMs,
+          outNpcPoses: npcBuf,
+        })
+        latestQueueAnalysisRef.current = npcRes.analysis
+      } else if (npcBuf.length > 0) {
+        npcBuf.length = 0
+        latestQueueAnalysisRef.current = null
+      }
+
       const map = mapRef.current
       if (map) {
         const isUserZoomingNow = nowMs < userZoomingUntilRef.current
@@ -733,6 +798,18 @@ export function useVehiclePlayback({
           headingDeg: roundedBearing,
           maxSpeedKmh: Math.max(prev.maxSpeedKmh, roundedKmh),
         }))
+        const nextQa = latestQueueAnalysisRef.current
+        setTrafficQueueAnalysis((prev) => {
+          if (
+            prev?.status === nextQa?.status &&
+            prev?.headline === nextQa?.headline &&
+            prev?.stoppedVehiclesAhead === nextQa?.stoppedVehiclesAhead &&
+            prev?.nearestAheadMeters === nextQa?.nearestAheadMeters
+          ) {
+            return prev
+          }
+          return nextQa
+        })
       }
 
       // True zero-idle-power sleep: stop continuous RAF GPU redraws once parked/stationary
@@ -742,7 +819,8 @@ export function useVehiclePlayback({
         g.targetSpeedMps < 0.8 &&
         stepDist < 0.015 &&
         bearingDelta < 0.35 &&
-        nowMs >= easeUntilRef.current
+        nowMs >= easeUntilRef.current &&
+        !(track && navModeRef.current === 'live_nav' && npcBuf.length > 0)
       if (isAtRest) {
         idleSettledFrames += 1
         if (idleSettledFrames >= 5) {
@@ -760,6 +838,8 @@ export function useVehiclePlayback({
     return () => {
       window.cancelAnimationFrame(rafId)
       poseRef.current.isMoving = false
+      npcSim.reset()
+      npcBuf.length = 0
     }
   }, [gpsPosition, isGpsTracking, isLiveGpsMotion, isPlaying, mapRef, track, vehicleType])
 
@@ -776,6 +856,8 @@ export function useVehiclePlayback({
 
     const baseRealSpeedMps = Math.min(240, Math.max(36, track.totalDistM / 95))
     const displayBaseKmh = VEHICLE_CRUISE_KMH[vehicleType]
+    const npcSim = npcSimRef.current
+    const npcBuf = npcPosesRef.current
 
     const tick = (nowMs: number) => {
       if (ecoModeRef.current && nowMs - lastFramePaintMs < 33 && progressRatioRef.current < 0.995) {
@@ -786,7 +868,48 @@ export function useVehiclePlayback({
       const dtSec = Math.min(0.1, Math.max(0.004, (nowMs - lastTimeMs) / 1000))
       lastTimeMs = nowMs
 
-      const stepDist = baseRealSpeedMps * speedRef.current * dtSec
+      const curAlongM = progressRatioRef.current * track.totalDistM
+      const npcRes = npcSim.step({
+        routeKey: heroRouteKeyRef.current,
+        track,
+        traffic: trafficRef.current,
+        heroAlongM: curAlongM,
+        heroSpeedKmh:
+          lastPhysSpeedKmhRef.current > 0
+            ? lastPhysSpeedKmhRef.current
+            : displayBaseKmh,
+        heroSizeScale: sizeScaleRef.current,
+        isMoving: true,
+        isLiveNav: false,
+        distanceToNextTurnM: turnDistRef.current.turnM ?? 9999,
+        distanceToFlyoverSplitM: turnDistRef.current.flyoverM,
+        dtSec,
+        nowMs,
+        outNpcPoses: npcBuf,
+      })
+      latestQueueAnalysisRef.current = npcRes.analysis
+
+      const targetTrafficThrottle =
+        npcRes.heroTargetSpeedCapKmh === null
+          ? 1
+          : npcRes.heroTargetSpeedCapKmh <= 2.5
+            ? 0
+            : Math.max(
+                0.08,
+                Math.min(
+                  1,
+                  npcRes.heroTargetSpeedCapKmh / Math.max(18, displayBaseKmh),
+                ),
+              )
+      queueThrottleRef.current +=
+        (targetTrafficThrottle - queueThrottleRef.current) *
+        (1 - Math.exp(-5.5 * dtSec))
+      if (targetTrafficThrottle === 0 && queueThrottleRef.current < 0.03) {
+        queueThrottleRef.current = 0
+      }
+
+      const stepDist =
+        baseRealSpeedMps * speedRef.current * queueThrottleRef.current * dtSec
       const nextRatio = Math.min(
         1,
         progressRatioRef.current + stepDist / track.totalDistM,
@@ -802,17 +925,40 @@ export function useVehiclePlayback({
       )
       smoothBearingRef.current = smoothBearing
 
+      const laneDelta = npcRes.heroLaneOffsetM - heroLaneOffsetRef.current
+      heroLaneOffsetRef.current = npcRes.heroLaneOffsetM
+      const [heroLng, heroLat] =
+        Math.abs(npcRes.heroLaneOffsetM) > 0.02
+          ? offsetLatLngByBearing(
+              sample.lng,
+              sample.lat,
+              smoothBearing,
+              npcRes.heroLaneOffsetM,
+            )
+          : [sample.lng, sample.lat]
+
       const turnRate =
         dtSec > 0 ? shortestAngleDiffDeg(prevBearing, smoothBearing) / dtSec : 0
-      // Scale speedometer display naturally with 0.25x..4x inspection rate
+      // Scale speedometer display naturally with 0.25x..4x inspection rate and traffic queue cap
       const turnSlowdown = Math.max(0.62, 1 - Math.abs(turnRate) / 140)
       const speedScaleFactor = Math.max(0.35, Math.min(1.6, speedRef.current))
-      const simSpeedKmh =
-        nextRatio >= 1
-          ? 0
-          : Math.round(displayBaseKmh * turnSlowdown * speedScaleFactor)
+      const rawSimKmh =
+        displayBaseKmh *
+        turnSlowdown *
+        speedScaleFactor *
+        queueThrottleRef.current
+      const cappedSimKmh =
+        npcRes.heroTargetSpeedCapKmh !== null
+          ? Math.min(rawSimKmh, npcRes.heroTargetSpeedCapKmh * speedScaleFactor)
+          : rawSimKmh
+      const simSpeedKmh = nextRatio >= 1 ? 0 : Math.round(cappedSimKmh)
 
-      const targetRoll = computeCornerRollDeg(turnRate, vehicleType, simSpeedKmh)
+      const laneBankTerm = (laneDelta / Math.max(0.008, dtSec)) * 1.4
+      const targetRoll = computeCornerRollDeg(
+        turnRate + laneBankTerm,
+        vehicleType,
+        simSpeedKmh,
+      )
       smoothRollRef.current +=
         (targetRoll - smoothRollRef.current) * Math.min(1, dtSec * 8)
 
@@ -821,12 +967,14 @@ export function useVehiclePlayback({
       const simTargetPitch =
         nextRatio >= 1
           ? -0.45
-          : Math.max(-2.2, Math.min(1.5, simAccelKmhS * 0.06))
+          : npcRes.heroForceBrake
+            ? -1.8
+            : Math.max(-2.2, Math.min(1.5, simAccelKmhS * 0.06))
       smoothPitchRef.current +=
         (simTargetPitch - smoothPitchRef.current) * Math.min(1, dtSec * 6.5)
       const simBrakeTarget =
-        nextRatio >= 1
-          ? 0.92
+        nextRatio >= 1 || npcRes.heroForceBrake || simSpeedKmh < 3
+          ? 0.94
           : Math.abs(turnRate) > 35 || simAccelKmhS < -4
             ? 0.88
             : 0.1
@@ -835,8 +983,8 @@ export function useVehiclePlayback({
 
       poseRef.current = {
         visible: true,
-        longitude: sample.lng,
-        latitude: sample.lat,
+        longitude: heroLng,
+        latitude: heroLat,
         bearingDeg: smoothBearing,
         rollDeg: nextRatio >= 1 ? 0 : smoothRollRef.current,
         pitchDeg: nextRatio >= 1 ? -0.4 : smoothPitchRef.current,
@@ -844,7 +992,7 @@ export function useVehiclePlayback({
         speedKmh: simSpeedKmh,
         sizeScale: sizeScaleRef.current,
         vehicleType,
-        isMoving: nextRatio < 1,
+        isMoving: nextRatio < 1 && simSpeedKmh > 0,
       }
 
       const map = mapRef.current
@@ -867,8 +1015,8 @@ export function useVehiclePlayback({
             smoothCamBearingRef.current = nextCamBearing
           }
           const [leadLng, leadLat] = computeNavLeadCenter(
-            sample.lng,
-            sample.lat,
+            heroLng,
+            heroLat,
             autoRotateRef.current ? nextCamBearing : smoothBearing,
             map.getPitch(),
             map.getZoom(),
@@ -906,12 +1054,29 @@ export function useVehiclePlayback({
           isPlaying: nextRatio < 1,
           progressRatio: nextRatio,
         })
+        const nextQa = nextRatio >= 1 ? null : latestQueueAnalysisRef.current
+        setTrafficQueueAnalysis((prev) => {
+          if (
+            prev?.status === nextQa?.status &&
+            prev?.headline === nextQa?.headline &&
+            prev?.stoppedVehiclesAhead === nextQa?.stoppedVehiclesAhead &&
+            prev?.nearestAheadMeters === nextQa?.nearestAheadMeters
+          ) {
+            return prev
+          }
+          return nextQa
+        })
       }
 
       if (nextRatio >= 1) {
         poseRef.current.isMoving = false
         poseRef.current.rollDeg = 0
         poseRef.current.speedKmh = 0
+        npcSim.reset()
+        npcBuf.length = 0
+        latestQueueAnalysisRef.current = null
+        heroLaneOffsetRef.current = 0
+        queueThrottleRef.current = 1
         return
       }
 
@@ -923,6 +1088,10 @@ export function useVehiclePlayback({
       window.cancelAnimationFrame(rafId)
       poseRef.current.isMoving = false
       poseRef.current.rollDeg = 0
+      npcSim.reset()
+      npcBuf.length = 0
+      heroLaneOffsetRef.current = 0
+      queueThrottleRef.current = 1
     }
   }, [isPlaying, mapRef, track, vehicleType])
 
@@ -986,6 +1155,11 @@ export function useVehiclePlayback({
     vehicleAudioEngine.silence()
     voiceNavigationService.stop()
     voiceTrackerRef.current.reset('')
+    npcSimRef.current.reset()
+    npcPosesRef.current = []
+    latestQueueAnalysisRef.current = null
+    setTrafficQueueAnalysis(null)
+    heroLaneOffsetRef.current = 0
     setDesiredNavMode('idle')
     followRef.current = false
     setLocalFollow(false)
@@ -1066,6 +1240,11 @@ export function useVehiclePlayback({
     vehicleAudioEngine.silence()
     voiceNavigationService.stop()
     voiceTrackerRef.current.reset('')
+    npcSimRef.current.reset()
+    npcPosesRef.current = []
+    latestQueueAnalysisRef.current = null
+    setTrafficQueueAnalysis(null)
+    heroLaneOffsetRef.current = 0
     progressRatioRef.current = 0
     setDesiredNavMode('idle')
     setPlaybackState({
@@ -1443,6 +1622,16 @@ export function useVehiclePlayback({
     )
   }, [activeRoute, gpsPosition, navigationMode, progressRatio, stepTargets, track])
 
+  useEffect(() => {
+    turnDistRef.current = {
+      turnM: turnGuidance ? turnGuidance.distanceToManeuverMeters : null,
+      flyoverM: turnGuidance?.activeFlyover
+        ? turnGuidance.activeFlyover.distanceAheadMeters
+        : null,
+      routeAlongRatio: turnGuidance ? turnGuidance.routeProgressRatio : 0,
+    }
+  }, [turnGuidance])
+
   // Procedural 3D vehicle engine / drivetrain sound while playing Road Preview
   useEffect(() => {
     const active = navigationMode === 'preview' && isPlaying && !isEngineSoundMuted
@@ -1529,6 +1718,9 @@ export function useVehiclePlayback({
 
   return {
     poseRef,
+    npcPosesRef,
+    trafficQueueAnalysis,
+    syncTrafficTelemetry,
     navigationMode,
     turnGuidance,
     isEngineSoundMuted,

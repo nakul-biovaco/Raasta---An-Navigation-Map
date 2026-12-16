@@ -147,8 +147,8 @@ export function TrafficCorridorLayer({
         data: lineCollection,
       })
 
-      const beforeId = map.getLayer('raasta-vehicle-3d')
-        ? 'raasta-vehicle-3d'
+      const beforeId = map.getLayer('raasta-3d-vehicle-layer')
+        ? 'raasta-3d-vehicle-layer'
         : undefined
 
       map.addLayer(

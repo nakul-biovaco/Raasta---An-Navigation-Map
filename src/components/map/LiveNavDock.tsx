@@ -3,6 +3,7 @@ import type {
   RoadsidePoiCategory,
 } from '@raasta/shared-types'
 import type { SupportedRouteVehicle } from '../../hooks/useRouteCalculation'
+import type { TrafficQueueAnalysis } from '../../utils/npcTrafficEngine'
 import type { VehicleSizePreset } from '../../hooks/useVehiclePlayback'
 import type { GpsSnapSource } from '../../types/location'
 import { formatRemainingDuration } from '../../utils/turnNavigation'
@@ -24,6 +25,7 @@ interface LiveNavDockProps {
   accuracyMeters?: number | null
   snapSource?: GpsSnapSource | null
   traffic?: CorridorTrafficResponse | null
+  queueAnalysis?: TrafficQueueAnalysis | null
   activePoiCategory?: RoadsidePoiCategory | null
   onFindPoi?: (category: RoadsidePoiCategory) => void
   onToggleFollow: () => void
@@ -55,6 +57,7 @@ export function LiveNavDock({
   accuracyMeters = null,
   snapSource = null,
   traffic = null,
+  queueAnalysis = null,
   activePoiCategory = null,
   onFindPoi,
   onToggleFollow,
@@ -104,9 +107,13 @@ export function LiveNavDock({
               {maxSpeedKmh > 0 ? ` · Max ${maxSpeedKmh}` : ''}
             </span>
           </div>
-          {traffic?.nextSlowdownNotice && (
+          {queueAnalysis && queueAnalysis.status !== 'clear' ? (
+            <div className={`raasta-live-traffic-warn is-${queueAnalysis.status}`}>
+              {queueAnalysis.headline} · {queueAnalysis.detail}
+            </div>
+          ) : traffic?.nextSlowdownNotice ? (
             <div className="raasta-live-traffic-warn">{traffic.nextSlowdownNotice}</div>
-          )}
+          ) : null}
         </div>
       </div>
 
